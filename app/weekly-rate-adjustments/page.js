@@ -523,7 +523,7 @@ useEffect(() => {
 
               <button
                 type="submit"
-                disabled={saving || !workerId}
+                disabled={saving || !workerId || workSummary.totalBricks <= 0}
                 className="rounded-xl bg-orange-500 px-6 py-3 font-bold text-white hover:bg-orange-600 disabled:opacity-50"
               >
                 {saving ? "Saving..." : selectedAdjustment ? "Update Agreed Rate" : "Save Agreed Rate"}
