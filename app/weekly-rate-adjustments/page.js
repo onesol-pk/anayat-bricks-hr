@@ -127,9 +127,14 @@ useEffect(() => {
             .order("week_start", { ascending: false }),
 
           supabase
-            .from("weekly_rate_adjustment_history")
-            .select("*")
-            .order("changed_at", { ascending: false }),
+          .from("weekly_rate_adjustment_history")
+          .select(`
+            *,
+            profiles:changed_by (
+              name
+            )
+          `)
+          .order("changed_at", { ascending: false }),
         ])
 
       if (workersResult.error) throw workersResult.error
