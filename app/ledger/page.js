@@ -587,6 +587,16 @@ export default function LedgerPage() {
               </div>
 
               <div className="flex flex-wrap gap-3">
+                  <Link
+                  href={`/weekly-rate-adjustments?worker=${selectedWorker}&week=${dateFrom}`}
+                  className={`rounded-xl bg-blue-600 px-6 py-3 font-semibold text-white transition ${
+  !selectedWorker || loading
+    ? "pointer-events-none opacity-50"
+    : "hover:opacity-90"
+}`}
+aria-disabled={!selectedWorker || loading}
+                  Weekly Rate Adjustment
+                </Link>
                 <button
                   onClick={markPaid}
                   disabled={!selectedWorker || loading}
