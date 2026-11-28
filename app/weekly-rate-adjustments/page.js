@@ -316,11 +316,11 @@ useEffect(() => {
           </div>
 
           <button
-            onClick={() => router.push(role === "admin" ? "/admin" : "/staff")}
-            className="rounded-xl border border-white/10 bg-white/5 px-5 py-3 hover:bg-white/10"
-          >
-            Back to Dashboard
-          </button>
+        onClick={() => router.push("/ledger")}
+        className="rounded-xl border border-white/10 bg-white/5 px-5 py-3 hover:bg-white/10"
+        >
+      Back to Ledger
+      </button>
         </header>
 
         {errorMessage && (
