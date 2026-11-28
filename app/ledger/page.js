@@ -149,6 +149,7 @@ export default function LedgerPage() {
         financialAllRes,
         settlementRes,
         previousSettlementRes,
+        adjustmentRes,
       ] = await Promise.all([
         supabase
           .from("work_entries")
@@ -214,6 +215,13 @@ export default function LedgerPage() {
           .order("week_start", { ascending: false })
           .limit(1)
           .maybeSingle(),
+
+        supabase
+          .from("weekly_rate_adjustments")
+          .select("id, week_start, total_bricks, original_average_rate, agreed_rate, original_earnings, revised_earnings, earnings_difference, peshgi_adjustment, reason")
+          .eq("worker_id", selectedWorker)
+          .eq("week_start", dateFrom)
+          .maybeSingle(),
       ])
 
       if (workRes.error) throw workRes.error
@@ -227,7 +235,11 @@ export default function LedgerPage() {
       if (previousSettlementRes.error && previousSettlementRes.error.code !== "PGRST116") {
         throw previousSettlementRes.error
       }
+      if (adjustmentRes.error && adjustmentRes.error.code !== "PGRST116") {
+        throw adjustmentRes.error
+      }
 
+      const weeklyAdjustment = adjustmentRes.data || null
       const workData = workRes.data || []
       const advancesData = advancesRes.data || []
       const deductionsData = deductionsRes.data || []
@@ -238,9 +250,15 @@ export default function LedgerPage() {
         return sum + (Number(item.bricks) || 0)
       }, 0)
 
-      const totalEarnings = workData.reduce((sum, item) => {
+      const originalTotalEarnings = workData.reduce((sum, item) => {
         return sum + (Number(item.total_amount) || 0)
       }, 0)
+
+      // Use the approved weekly rate adjustment when one exists.
+      // Original Work Entry rows and amounts remain unchanged.
+      const totalEarnings = weeklyAdjustment
+        ? Number(weeklyAdjustment.revised_earnings) || 0
+        : originalTotalEarnings
 
       const totalAdvances = advancesData.reduce((sum, item) => {
         return sum + (Number(item.amount) || 0)
@@ -252,10 +270,12 @@ export default function LedgerPage() {
 
       const currentPeshgi = calculateCurrentPeshgi(financialAllData)
 
+      const previousFinalBalance = Number(
+        previousSettlementRes?.data?.final_balance
+      ) || 0
+
       const carryForward =
-        Number(previousSettlementRes?.final_balance) < 0
-          ? Number(previousSettlementRes.final_balance)
-          : 0
+        previousFinalBalance < 0 ? previousFinalBalance : 0
 
       const finalWeeklySalary =
         carryForward +
@@ -319,6 +339,17 @@ export default function LedgerPage() {
           amount: -amount,
         })
       })
+
+      if (weeklyAdjustment) {
+        const earningsDifference = Number(weeklyAdjustment.earnings_difference) || 0
+
+        combinedTransactions.push({
+          date: weeklyAdjustment.week_start,
+          type: "Weekly Rate Adjustment",
+          details: `Agreed rate Rs ${formatMoney(weeklyAdjustment.agreed_rate)} per 1,000 bricks; revised earnings Rs ${formatMoney(weeklyAdjustment.revised_earnings)}`,
+          amount: earningsDifference,
+        })
+      }
 
       combinedTransactions.sort((a, b) => new Date(a.date) - new Date(b.date))
 
