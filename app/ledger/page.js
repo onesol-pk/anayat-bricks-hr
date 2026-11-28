@@ -595,6 +595,7 @@ export default function LedgerPage() {
     : "hover:opacity-90"
 }`}
 aria-disabled={!selectedWorker || loading}
+>
                   Weekly Rate Adjustment
                 </Link>
                 <button
