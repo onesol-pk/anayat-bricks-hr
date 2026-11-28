@@ -591,34 +591,165 @@ useEffect(() => {
           )}
         </section>
 
-        {selectedAdjustment && (
-          <section className="rounded-3xl border border-white/10 bg-[#0f223a] p-6">
-            <h2 className="text-xl font-bold mb-4">Adjustment Audit History</h2>
+        
+{selectedAdjustment && (
+  <section className="rounded-3xl border border-white/10 bg-[#0f223a] p-6">
+    <h2 className="text-xl font-bold mb-4">Adjustment Audit History</h2>
 
-            {selectedHistory.length === 0 ? (
-              <p className="text-gray-400">No history available.</p>
-            ) : (
-              <div className="space-y-3">
-                {selectedHistory.map((item) => (
-                  <div
-                    key={item.id}
-                    className="rounded-xl bg-[#081a2f] border border-white/5 p-4"
-                  >
-                    <p className="font-semibold">
-                      {item.action === "INSERT" ? "Adjustment Created" : "Adjustment Updated"}
+    {selectedHistory.length === 0 ? (
+      <p className="text-gray-400">No history available.</p>
+    ) : (
+      <div className="space-y-4">
+        {selectedHistory.map((item) => {
+          const oldValues = item.old_values || null
+          const newValues = item.new_values || {}
+
+          const formatAuditNumber = (value, decimals = 0) =>
+            Number(value ?? 0).toLocaleString("en-PK", {
+              minimumFractionDigits: decimals,
+              maximumFractionDigits: decimals,
+            })
+
+          const fields = [
+            {
+              label: "Total Bricks",
+              oldValue: oldValues?.total_bricks,
+              newValue: newValues.total_bricks,
+            },
+            {
+              label: "Original Average Rate / 1,000",
+              oldValue: oldValues?.original_average_rate,
+              newValue: newValues.original_average_rate,
+              decimals: 2,
+            },
+            {
+              label: "Agreed Rate / 1,000",
+              oldValue: oldValues?.agreed_rate,
+              newValue: newValues.agreed_rate,
+            },
+            {
+              label: "Original Earnings",
+              oldValue: oldValues?.original_earnings,
+              newValue: newValues.original_earnings,
+            },
+            {
+              label: "Revised Earnings",
+              oldValue: oldValues?.revised_earnings,
+              newValue: newValues.revised_earnings,
+            },
+            {
+              label: "Earnings Difference",
+              oldValue: oldValues?.earnings_difference,
+              newValue: newValues.earnings_difference,
+            },
+            {
+              label: "Peshgi Credit",
+              oldValue: oldValues?.peshgi_adjustment,
+              newValue: newValues.peshgi_adjustment,
+            },
+          ]
+
+          return (
+            <div
+              key={item.id}
+              className="rounded-xl bg-[#081a2f] border border-white/5 p-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-semibold">
+                  {item.action === "INSERT"
+                    ? "Adjustment Created"
+                    : "Adjustment Updated"}
+                </p>
+
+                <span className="text-xs rounded-full bg-blue-500/15 text-blue-300 px-3 py-1">
+                  {item.action}
+                </span>
+              </div>
+
+              <p className="text-sm text-gray-400 mt-1">
+                {new Date(item.changed_at).toLocaleString("en-PK")}
+              </p>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+                <div className="rounded-lg bg-white/5 p-3">
+                  <h3 className="font-semibold text-gray-300 mb-3">
+                    Previous Values
+                  </h3>
+
+                  {!oldValues ? (
+                    <p className="text-sm text-gray-400">
+                      No previous adjustment — this was the first adjustment.
                     </p>
-                    <p className="text-sm text-gray-400 mt-1">
-                      {new Date(item.changed_at).toLocaleString("en-PK")}
-                    </p>
-                    <p className="text-xs text-gray-500 mt-2">
-                      Changed by: {item.changed_by}
+                  ) : (
+                    <div className="space-y-2 text-sm">
+                      {fields.map((field) => (
+                        <div
+                          key={field.label}
+                          className="flex justify-between gap-3"
+                        >
+                          <span className="text-gray-400">{field.label}</span>
+                          <span className="text-white text-right">
+                            {field.oldValue == null
+                            ? "—"
+                            : field.label === "Total Bricks"
+                              ? formatAuditNumber(field.oldValue)
+                              : `Rs ${formatAuditNumber(
+                                  field.oldValue,
+                                  field.decimals || 0
+                            )}`}
+                          </span>
+                        </div>
+                      ))}
+                      <p className="text-gray-400 pt-2 border-t border-white/10">
+                        Reason: {oldValues.reason || "—"}
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-lg bg-white/5 p-3">
+                  <h3 className="font-semibold text-green-400 mb-3">
+                    Saved Values
+                  </h3>
+
+                  <div className="space-y-2 text-sm">
+                    {fields.map((field) => (
+                      <div
+                        key={field.label}
+                        className="flex justify-between gap-3"
+                      >
+                        <span className="text-gray-400">{field.label}</span>
+                        <span className="text-white text-right">
+                          {field.newValue == null
+                          ? "—"
+                          : field.label === "Total Bricks"
+                            ? formatAuditNumber(field.newValue)
+                            : `Rs ${formatAuditNumber(
+                                field.newValue,
+                                field.decimals || 0
+                            )}`}
+                        </span>
+                      </div>
+                    ))}
+
+                    <p className="text-gray-400 pt-2 border-t border-white/10">
+                      Reason: {newValues.reason || "—"}
                     </p>
                   </div>
-                ))}
+                </div>
               </div>
-            )}
-          </section>
-        )}
+
+              <p className="text-xs text-gray-500 mt-3">
+                Changed by: {item.changed_by || "Unknown"}
+              </p>
+            </div>
+          )
+        })}
+      </div>
+    )}
+  </section>
+)}
+
 
         <p className="text-xs text-gray-500 text-center">
           Original Work Entry rates are not changed by this page.
