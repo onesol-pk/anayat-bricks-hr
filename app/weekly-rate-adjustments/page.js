@@ -296,7 +296,7 @@ useEffect(() => {
         <header className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <div>
             <p className="text-orange-400 uppercase tracking-[0.3em] text-xs">
-              Inayat Sons Bricks
+              Anayat Sons Bricks
             </p>
             <h1 className="text-3xl md:text-4xl font-bold mt-2">
               Weekly Rate Adjustments
