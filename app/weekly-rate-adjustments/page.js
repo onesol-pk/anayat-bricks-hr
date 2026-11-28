@@ -40,6 +40,15 @@ export default function WeeklyRateAdjustmentsPage() {
   const [adjustments, setAdjustments] = useState([])
   const [history, setHistory] = useState([])
 
+  const [workSummary, setWorkSummary] = useState({
+  totalBricks: 0,
+  originalEarnings: 0,
+  averageRate: 0,
+  entryCount: 0,
+})
+
+const [summaryLoading, setSummaryLoading] = useState(false)
+
   const [workerId, setWorkerId] = useState("")
   const [weekStart, setWeekStart] = useState(getFriday(getToday()))
   const [agreedRate, setAgreedRate] = useState("")
