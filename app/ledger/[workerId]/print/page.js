@@ -12,6 +12,14 @@ function formatMoney(value) {
   }).format(Math.round(number))
 }
 
+function formatRate(value) {
+  const number = Number(value) || 0
+  return new Intl.NumberFormat("en-PK", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(number)
+}
+
 function toDateInput(date) {
   return date.toISOString().split("T")[0]
 }
@@ -79,7 +87,11 @@ export default function PrintLedgerPage() {
     carryForward: 0,
     finalWeeklySalary: 0,
     originalRate: 0,
-    paymentRate: 0,
+    agreedRate: null,
+    originalEarnings: 0,
+    earningsDifference: 0,
+    peshgiCredit: 0,
+    hasAdjustment: false,
   })
 
   const [loading, setLoading] = useState(true)
@@ -111,6 +123,7 @@ export default function PrintLedgerPage() {
         deductionsRes,
         financialHistoryRes,
         financialAllRes,
+        adjustmentRes,
         previousSettlementRes,
       ] = await Promise.all([
         supabase
@@ -163,6 +176,13 @@ export default function PrintLedgerPage() {
           ]),
 
         supabase
+          .from("weekly_rate_adjustments")
+          .select("*")
+          .eq("worker_id", workerId)
+          .eq("week_start", dateFrom)
+          .maybeSingle(),
+
+        supabase
           .from("weekly_settlements")
           .select("final_balance, week_start")
           .eq("worker_id", workerId)
@@ -177,6 +197,7 @@ export default function PrintLedgerPage() {
       if (deductionsRes.error) throw deductionsRes.error
       if (financialHistoryRes.error) throw financialHistoryRes.error
       if (financialAllRes.error) throw financialAllRes.error
+      if (adjustmentRes.error) throw adjustmentRes.error
       if (previousSettlementRes.error && previousSettlementRes.error.code !== "PGRST116") {
         throw previousSettlementRes.error
       }
@@ -190,9 +211,22 @@ export default function PrintLedgerPage() {
         return sum + (Number(item.bricks) || 0)
       }, 0)
 
-      const totalEarnings = workData.reduce((sum, item) => {
+      const originalEarnings = workData.reduce((sum, item) => {
         return sum + (Number(item.total_amount) || 0)
       }, 0)
+
+      const weeklyAdjustment = adjustmentRes.data || null
+      const hasAdjustment = Boolean(weeklyAdjustment)
+      const totalEarnings = hasAdjustment
+        ? Number(weeklyAdjustment.revised_earnings) || 0
+        : originalEarnings
+      const agreedRate = hasAdjustment
+        ? Number(weeklyAdjustment.agreed_rate) || 0
+        : null
+      const earningsDifference = totalEarnings - originalEarnings
+      const peshgiCredit = hasAdjustment
+        ? Number(weeklyAdjustment.peshgi_adjustment) || 0
+        : 0
 
       const totalAdvances = advancesData.reduce((sum, item) => {
         return sum + (Number(item.amount) || 0)
@@ -216,10 +250,7 @@ export default function PrintLedgerPage() {
         totalDeductions
 
       const originalRate =
-        bricksMade > 0 ? (totalEarnings / bricksMade) * 1000 : 0
-
-      const paymentRate =
-        bricksMade > 0 ? (finalWeeklySalary / bricksMade) * 1000 : 0
+        bricksMade > 0 ? (originalEarnings / bricksMade) * 1000 : 0
 
       setWorkerInfo(workerData)
       setSummary({
@@ -231,7 +262,11 @@ export default function PrintLedgerPage() {
         carryForward,
         finalWeeklySalary,
         originalRate,
-        paymentRate,
+        agreedRate,
+        originalEarnings,
+        earningsDifference,
+        peshgiCredit,
+        hasAdjustment,
       })
     } catch (error) {
       alert(error.message || "Failed to load print slip")
@@ -287,14 +322,28 @@ export default function PrintLedgerPage() {
               <p>Bricks Made: {formatMoney(summary.bricksMade)}</p>
 
               <div className="my-3 rounded-lg border-2 border-orange-500 bg-orange-50 p-3">
-                <p className="font-semibold text-orange-700">Original Rate (Per 1000 Bricks)</p>
-                <p className="text-xl font-bold">Rs {formatMoney(summary.originalRate)}</p>
+                <p className="font-semibold text-orange-700">Actual / Original Rate (Per 1,000 Bricks)</p>
+                <p className="text-xl font-bold">Rs {formatRate(summary.originalRate)}</p>
 
-                <div className="my-2 border-t border-orange-300"></div>
-
-                <p className="font-semibold text-green-700">Payment Rate (Per 1000 Bricks)</p>
-                <p className="text-xl font-bold">Rs {formatMoney(summary.paymentRate)}</p>
+                {summary.hasAdjustment && (
+                  <>
+                    <div className="my-2 border-t border-orange-300"></div>
+                    <p className="font-semibold text-green-700">Agreed / Revised Rate (Per 1,000 Bricks)</p>
+                    <p className="text-xl font-bold">Rs {formatRate(summary.agreedRate)}</p>
+                  </>
+                )}
               </div>
+
+              {summary.hasAdjustment && (
+                <div className="my-3 rounded-lg border border-gray-300 bg-gray-50 p-3">
+                  <p>Original Earnings: Rs {formatMoney(summary.originalEarnings)}</p>
+                  <p>Revised Earnings: Rs {formatMoney(summary.totalEarnings)}</p>
+                  <p className="font-semibold">
+                    Earnings Adjustment: Rs {formatMoney(summary.earningsDifference)}
+                  </p>
+                  <p>Peshgi Credit: Rs {formatMoney(summary.peshgiCredit)}</p>
+                </div>
+              )}
 
               <p>Total Earnings: Rs {formatMoney(summary.totalEarnings)}</p>
               <p>Total Advances: Rs {formatMoney(summary.totalAdvances)}</p>
@@ -319,14 +368,28 @@ export default function PrintLedgerPage() {
               <p>اینٹیں: {formatMoney(summary.bricksMade)}</p>
 
               <div className="my-3 rounded-lg border-2 border-orange-500 bg-orange-50 p-3 text-right">
-                <p className="font-semibold text-orange-700">اصل ریٹ (فی ہزار اینٹ)</p>
-                <p className="text-xl font-bold">{formatMoney(summary.originalRate)} روپے</p>
+                <p className="font-semibold text-orange-700">اصل / سابقہ ریٹ (فی ہزار اینٹ)</p>
+                <p className="text-xl font-bold">{formatRate(summary.originalRate)} روپے</p>
 
-                <div className="my-2 border-t border-orange-300"></div>
-
-                <p className="font-semibold text-green-700">ادائیگی کا ریٹ (فی ہزار اینٹ)</p>
-                <p className="text-xl font-bold">{formatMoney(summary.paymentRate)} روپے</p>
+                {summary.hasAdjustment && (
+                  <>
+                    <div className="my-2 border-t border-orange-300"></div>
+                    <p className="font-semibold text-green-700">متفقہ / نیا ریٹ (فی ہزار اینٹ)</p>
+                    <p className="text-xl font-bold">{formatRate(summary.agreedRate)} روپے</p>
+                  </>
+                )}
               </div>
+
+              {summary.hasAdjustment && (
+                <div className="my-3 rounded-lg border border-gray-300 bg-gray-50 p-3 text-right">
+                  <p>اصل آمدنی: {formatMoney(summary.originalEarnings)} روپے</p>
+                  <p>نظرثانی شدہ آمدنی: {formatMoney(summary.totalEarnings)} روپے</p>
+                  <p className="font-semibold">
+                    آمدنی میں فرق: {formatMoney(summary.earningsDifference)} روپے
+                  </p>
+                  <p>پیشگی میں کریڈٹ: {formatMoney(summary.peshgiCredit)} روپے</p>
+                </div>
+              )}
 
               <p>کل آمدنی: {formatMoney(summary.totalEarnings)} روپے</p>
               <p>کل ایڈوانس: {formatMoney(summary.totalAdvances)} روپے</p>
