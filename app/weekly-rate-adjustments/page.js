@@ -142,6 +142,76 @@ const [summaryLoading, setSummaryLoading] = useState(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  
+async function loadWorkSummary() {
+  if (!workerId || !weekStart || !weekEnd) {
+  setWorkSummary({
+    totalBricks: 0,
+    originalEarnings: 0,
+    averageRate: 0,
+    entryCount: 0,
+  })
+  setSummaryLoading(false)
+  return
+}
+
+  setSummaryLoading(true)
+  setErrorMessage("")
+
+  try {
+    const { data, error } = await supabase
+      .from("work_entries")
+      .select("bricks, rate_per_1000, total_amount")
+      .eq("worker_id", workerId)
+      .gte("date", weekStart)
+      .lte("date", weekEnd)
+
+    if (error) throw error
+
+    const entries = data || []
+
+    const totalBricks = entries.reduce(
+      (sum, entry) => sum + (Number(entry.bricks) || 0),
+      0
+    )
+
+    const originalEarnings = entries.reduce(
+      (sum, entry) => sum + (Number(entry.total_amount) || 0),
+      0
+    )
+
+    const weightedRate =
+      totalBricks > 0
+        ? entries.reduce(
+            (sum, entry) =>
+              sum +
+              (Number(entry.bricks) || 0) *
+                (Number(entry.rate_per_1000) || 0),
+            0
+          ) / totalBricks
+        : 0
+
+    setWorkSummary({
+      totalBricks,
+      originalEarnings,
+      averageRate: weightedRate,
+      entryCount: entries.length,
+    })
+  } catch (error) {
+    setErrorMessage(
+      error.message || "Could not load worker work entries."
+    )
+  } finally {
+    setSummaryLoading(false)
+  }
+}
+
+useEffect(() => {
+  loadWorkSummary()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+}, [workerId, weekStart, weekEnd])
+
+
   async function saveAdjustment(event) {
     event.preventDefault()
     setMessage("")
@@ -300,6 +370,60 @@ const [summaryLoading, setSummaryLoading] = useState(false)
             </div>
           </div>
         </section>
+
+        
+<section className="rounded-3xl border border-white/10 bg-[#0f223a] p-6 space-y-4">
+  <div>
+    <h2 className="text-xl font-bold">Original Work Summary</h2>
+    <p className="text-sm text-gray-400 mt-1">
+      Based on existing Work Entries for the selected week.
+    </p>
+  </div>
+
+  {summaryLoading ? (
+    <p className="text-gray-400">Calculating work summary...</p>
+  ) : (
+    <>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div>
+          <p className="text-sm text-gray-400">Total Bricks</p>
+          <p className="text-xl font-bold">
+            {formatMoney(workSummary.totalBricks)}
+          </p>
+        </div>
+
+        <div>
+          <p className="text-sm text-gray-400">Work Entries</p>
+          <p className="text-xl font-bold">
+            {workSummary.entryCount}
+          </p>
+        </div>
+
+        <div>
+          <p className="text-sm text-gray-400">Original Earnings</p>
+          <p className="text-xl font-bold">
+            Rs {formatMoney(workSummary.originalEarnings)}
+          </p>
+        </div>
+
+        <div>
+          <p className="text-sm text-gray-400">Weighted Average Rate</p>
+          <p className="text-xl font-bold text-orange-300">
+            Rs {formatMoney(workSummary.averageRate)}
+          </p>
+          <p className="text-xs text-gray-500">Per 1,000 bricks</p>
+        </div>
+      </div>
+
+      {workSummary.entryCount === 0 && (
+        <p className="text-amber-300 text-sm">
+          No Work Entries found for this worker during the selected week.
+        </p>
+      )}
+    </>
+  )}
+</section>
+
 
         {selectedAdjustment && (
           <section className="rounded-3xl border border-emerald-500/20 bg-[#0f223a] p-6 space-y-4">
