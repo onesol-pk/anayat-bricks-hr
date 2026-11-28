@@ -51,6 +51,15 @@ const [summaryLoading, setSummaryLoading] = useState(false)
 
   const [workerId, setWorkerId] = useState("")
   const [weekStart, setWeekStart] = useState(getFriday(getToday()))
+
+useEffect(() => {
+  const params = new URLSearchParams(window.location.search)
+  const worker = params.get("worker")
+  const week = params.get("week")
+
+  if (worker) setWorkerId(worker)
+  if (week) setWeekStart(getFriday(week))
+}, [])
   const [agreedRate, setAgreedRate] = useState("")
   const [reason, setReason] = useState("")
   const [message, setMessage] = useState("")
