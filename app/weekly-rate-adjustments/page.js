@@ -745,7 +745,7 @@ useEffect(() => {
               </div>
 
               <p className="text-xs text-gray-500 mt-3">
-                Changed by: {item.changed_by || "Unknown"}
+                Changed by: {item.profiles?.name || "Admin name unavailable"}
               </p>
             </div>
           )
