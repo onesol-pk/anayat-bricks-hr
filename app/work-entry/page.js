@@ -51,7 +51,6 @@ export default function WorkEntryPage() {
   const [workers, setWorkers] = useState([])
   const [selectedWorkerId, setSelectedWorkerId] = useState("")
   const [entryDate, setEntryDate] = useState(getTodayDateInput())
-  const [rate, setRate] = useState("")
   const [brickEntries, setBrickEntries] = useState({})
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -67,6 +66,7 @@ export default function WorkEntryPage() {
 
   const workerType = String(selectedWorker?.worker_type || "").toLowerCase()
   const brickOptions = BRICK_OPTIONS[workerType] || []
+  const rate = Number(selectedWorker?.production_rate_per_1000) || 0
 
   useEffect(() => {
     if (!selectedWorkerId && workers.length > 0) {
@@ -93,8 +93,9 @@ export default function WorkEntryPage() {
       const [workersRes, entriesRes] = await Promise.all([
         supabase
           .from("workers")
-          .select("id, name, worker_type, status")
+          .select("id, name, worker_type, status, production_rate_per_1000")
           .eq("status", "active")
+          .neq("worker_type", "driver")
           .order("name", { ascending: true }),
 
         supabase
@@ -161,9 +162,10 @@ export default function WorkEntryPage() {
       return
     }
 
-    const sharedRate = Number(rate) || 0
-    if (sharedRate <= 0) {
-      alert("Please enter a valid rate")
+    const sharedRate = Number(selectedWorker.production_rate_per_1000)
+
+    if (!Number.isFinite(sharedRate) || sharedRate <= 0) {
+      alert("This worker does not have a valid production rate. Please ask an Admin to set it in the Worker Profile.")
       return
     }
 
@@ -220,7 +222,6 @@ export default function WorkEntryPage() {
       })
       
       setBrickEntries(resetEntries)
-      setRate("")
       setEntryDate(getTodayDateInput())
 
       await fetchWorkersAndEntries()
@@ -244,7 +245,7 @@ export default function WorkEntryPage() {
                 Work Entry
               </h1>
               <p className="text-gray-400 mt-3 max-w-2xl">
-                Add multiple brick rows for one worker in a single save with one common rate.
+                Add multiple brick rows for one worker. The saved Worker Profile rate is applied automatically.
               </p>
             </div>
 
@@ -305,7 +306,7 @@ export default function WorkEntryPage() {
                     Add Worker Entries
                   </h2>
                   <p className="text-gray-400 mt-1">
-                    One worker, one date, many brick rows, one shared rate.
+                    One worker, one date, many brick rows. Rate is loaded automatically from the Worker Profile.
                   </p>
                 </div>
 
@@ -354,17 +355,21 @@ export default function WorkEntryPage() {
 
                 <div>
                   <label className="block text-xs uppercase tracking-[0.2em] text-gray-400 mb-2">
-                    Rate / 1000
+                    Worker Production Rate / 1,000 Bricks
                   </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={rate}
-                    onChange={(e) => setRate(e.target.value)}
-                    className="w-full rounded-xl bg-[#081a2f] border border-white/10 px-4 py-3 outline-none focus:border-orange-500"
-                    placeholder="Enter one shared rate"
-                    required
-                  />
+                  <div
+                    className="w-full rounded-xl bg-[#081a2f] border border-white/10 px-4 py-3 text-emerald-300"
+                    aria-live="polite"
+                  >
+                    {selectedWorker
+                      ? `Rs ${formatMoney(rate)}`
+                      : "Select a worker to load the rate"}
+                  </div>
+                  {selectedWorker && rate <= 0 && (
+                    <p className="mt-2 text-sm text-red-300">
+                      No valid production rate is saved for this worker. Ask an Admin to set the rate in the Worker Profile.
+                    </p>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
