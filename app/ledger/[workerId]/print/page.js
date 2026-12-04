@@ -83,6 +83,9 @@ export default function PrintLedgerPage() {
     totalEarnings: 0,
     totalAdvances: 0,
     totalDeductions: 0,
+    commissionEarnings: 0,
+    jamadarCommissionDeductions: 0,
+    productionEarnings: 0,
     currentPeshgi: 0,
     carryForward: 0,
     finalWeeklySalary: 0,
@@ -122,6 +125,7 @@ export default function PrintLedgerPage() {
         advancesRes,
         deductionsRes,
         financialHistoryRes,
+        commissionRes,
         financialAllRes,
         adjustmentRes,
         previousSettlementRes,
@@ -163,6 +167,19 @@ export default function PrintLedgerPage() {
 
         supabase
           .from("worker_financial_transactions")
+          .select("transaction_type, amount, transaction_date, notes")
+          .eq("worker_id", workerId)
+          .in("transaction_type", [
+            "jamadar_deduction",
+            "jamadar_commission",
+            "jamadar_deduction_reversal",
+            "jamadar_commission_reversal",
+          ])
+          .gte("transaction_date", dateFrom)
+          .lte("transaction_date", dateTo),
+
+        supabase
+          .from("worker_financial_transactions")
           .select("transaction_type, amount")
           .eq("worker_id", workerId)
           .in("transaction_type", [
@@ -196,6 +213,7 @@ export default function PrintLedgerPage() {
       if (advancesRes.error) throw advancesRes.error
       if (deductionsRes.error) throw deductionsRes.error
       if (financialHistoryRes.error) throw financialHistoryRes.error
+      if (commissionRes.error) throw commissionRes.error
       if (financialAllRes.error) throw financialAllRes.error
       if (adjustmentRes.error) throw adjustmentRes.error
       if (previousSettlementRes.error && previousSettlementRes.error.code !== "PGRST116") {
@@ -205,6 +223,7 @@ export default function PrintLedgerPage() {
       const workData = workRes.data || []
       const advancesData = advancesRes.data || []
       const deductionsData = deductionsRes.data || []
+      const commissionData = commissionRes.data || []
       const financialAllData = financialAllRes.data || []
 
       const bricksMade = workData.reduce((sum, item) => {
@@ -217,13 +236,24 @@ export default function PrintLedgerPage() {
 
       const weeklyAdjustment = adjustmentRes.data || null
       const hasAdjustment = Boolean(weeklyAdjustment)
-      const totalEarnings = hasAdjustment
+      const productionEarnings = hasAdjustment
         ? Number(weeklyAdjustment.revised_earnings) || 0
         : originalEarnings
+      const commissionEarnings = commissionData.reduce((sum, item) => {
+        if (item.transaction_type === "jamadar_commission") return sum + (Number(item.amount) || 0)
+        if (item.transaction_type === "jamadar_commission_reversal") return sum - (Number(item.amount) || 0)
+        return sum
+      }, 0)
+      const jamadarCommissionDeductions = commissionData.reduce((sum, item) => {
+        if (item.transaction_type === "jamadar_deduction") return sum + (Number(item.amount) || 0)
+        if (item.transaction_type === "jamadar_deduction_reversal") return sum - (Number(item.amount) || 0)
+        return sum
+      }, 0)
+      const totalEarnings = productionEarnings + commissionEarnings
       const agreedRate = hasAdjustment
         ? Number(weeklyAdjustment.agreed_rate) || 0
         : null
-      const earningsDifference = totalEarnings - originalEarnings
+      const earningsDifference = productionEarnings - originalEarnings
       const peshgiCredit = hasAdjustment
         ? Number(weeklyAdjustment.peshgi_adjustment) || 0
         : 0
@@ -232,9 +262,10 @@ export default function PrintLedgerPage() {
         return sum + (Number(item.amount) || 0)
       }, 0)
 
-      const totalDeductions = deductionsData.reduce((sum, item) => {
+      const ordinaryDeductions = deductionsData.reduce((sum, item) => {
         return sum + (Number(item.amount) || 0)
       }, 0)
+      const totalDeductions = ordinaryDeductions + jamadarCommissionDeductions
 
       const currentPeshgi = calculateCurrentPeshgi(financialAllData)
 
@@ -264,6 +295,9 @@ export default function PrintLedgerPage() {
         originalRate,
         agreedRate,
         originalEarnings,
+        productionEarnings,
+        commissionEarnings,
+        jamadarCommissionDeductions,
         earningsDifference,
         peshgiCredit,
         hasAdjustment,
@@ -337,7 +371,7 @@ export default function PrintLedgerPage() {
               {summary.hasAdjustment && (
                 <div className="my-3 rounded-lg border border-gray-300 bg-gray-50 p-3">
                   <p>Original Earnings: Rs {formatMoney(summary.originalEarnings)}</p>
-                  <p>Revised Earnings: Rs {formatMoney(summary.totalEarnings)}</p>
+                  <p>Revised Production Earnings: Rs {formatMoney(summary.productionEarnings)}</p>
                   <p className="font-semibold">
                     Earnings Adjustment: Rs {formatMoney(summary.earningsDifference)}
                   </p>
@@ -345,7 +379,10 @@ export default function PrintLedgerPage() {
                 </div>
               )}
 
-              <p>Total Earnings: Rs {formatMoney(summary.totalEarnings)}</p>
+              <p>Production Earnings: Rs {formatMoney(summary.productionEarnings)}</p>
+              {summary.commissionEarnings !== 0 && <p>Commission: Rs {formatMoney(summary.commissionEarnings)}</p>}
+              <p className="font-semibold">Total Earnings: Rs {formatMoney(summary.totalEarnings)}</p>
+              {summary.jamadarCommissionDeductions !== 0 && <p>Jamadar Commission: Rs {formatMoney(summary.jamadarCommissionDeductions)}</p>}
               <p>Total Advances: Rs {formatMoney(summary.totalAdvances)}</p>
               <p>Total Deductions: Rs {formatMoney(summary.totalDeductions)}</p>
               <p>Current Peshgi: Rs {formatMoney(summary.currentPeshgi)}</p>
@@ -383,7 +420,7 @@ export default function PrintLedgerPage() {
               {summary.hasAdjustment && (
                 <div className="my-3 rounded-lg border border-gray-300 bg-gray-50 p-3 text-right">
                   <p>اصل آمدنی: {formatMoney(summary.originalEarnings)} روپے</p>
-                  <p>نظرثانی شدہ آمدنی: {formatMoney(summary.totalEarnings)} روپے</p>
+                  <p>نظرثانی شدہ پیداواری آمدنی: {formatMoney(summary.productionEarnings)} روپے</p>
                   <p className="font-semibold">
                     آمدنی میں فرق: {formatMoney(summary.earningsDifference)} روپے
                   </p>
@@ -391,7 +428,10 @@ export default function PrintLedgerPage() {
                 </div>
               )}
 
-              <p>کل آمدنی: {formatMoney(summary.totalEarnings)} روپے</p>
+              <p>پیداواری آمدنی: {formatMoney(summary.productionEarnings)} روپے</p>
+              {summary.commissionEarnings !== 0 && <p>کمیشن: {formatMoney(summary.commissionEarnings)} روپے</p>}
+              <p className="font-semibold">کل آمدنی: {formatMoney(summary.totalEarnings)} روپے</p>
+              {summary.jamadarCommissionDeductions !== 0 && <p>جمعدار کمیشن: {formatMoney(summary.jamadarCommissionDeductions)} روپے</p>}
               <p>کل ایڈوانس: {formatMoney(summary.totalAdvances)} روپے</p>
               <p>کل کٹوتیاں: {formatMoney(summary.totalDeductions)} روپے</p>
               <p>موجودہ پیشگی: {formatMoney(summary.currentPeshgi)} روپے</p>
