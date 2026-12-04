@@ -105,6 +105,13 @@ function titleCase(value) {
 
 export default function WorkersPage() {
   const [workers, setWorkers] = useState([])
+  const [assignments, setAssignments] = useState([])
+  const [assignmentLabourerId, setAssignmentLabourerId] = useState("")
+  const [assignmentJamadarId, setAssignmentJamadarId] = useState("")
+  const [assignmentDate, setAssignmentDate] = useState(getTodayDateInput())
+  const [assignmentNotes, setAssignmentNotes] = useState("")
+  const [assignmentSaving, setAssignmentSaving] = useState(false)
+  const [assignmentLoading, setAssignmentLoading] = useState(false)
   const [filter, setFilter] = useState("all")
   const [search, setSearch] = useState("")
   const [loading, setLoading] = useState(true)
@@ -173,6 +180,11 @@ export default function WorkersPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filter])
 
+  useEffect(() => {
+    if (roleLoaded && isAdmin) fetchAssignments()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roleLoaded, isAdmin])
+
   async function fetchWorkers() {
     setLoading(true)
 
@@ -220,6 +232,80 @@ export default function WorkersPage() {
       setLoading(false)
     }
   }
+
+  async function fetchAssignments() {
+    setAssignmentLoading(true)
+    try {
+      const { data, error } = await supabase
+        .from("jamadar_assignments")
+        .select("id, labourer_worker_id, jamadar_worker_id, effective_from, effective_to, notes, created_at")
+        .order("effective_from", { ascending: false })
+
+      if (error) throw error
+
+      const workerById = new Map(workers.map((worker) => [worker.id, worker]))
+      setAssignments((data || []).map((item) => ({
+        ...item,
+        labourer: workerById.get(item.labourer_worker_id),
+        jamadar: workerById.get(item.jamadar_worker_id),
+      })))
+    } catch (error) {
+      console.error("Failed to load Jamadar assignments:", error)
+      alert("Unable to load Jamadar assignments: " + (error.message || "Unknown error"))
+    } finally {
+      setAssignmentLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (isAdmin && workers.length > 0) fetchAssignments()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workers, isAdmin])
+
+  async function saveJamadarAssignment() {
+    if (!isAdmin) {
+      alert("Only Admin can manage Jamadar assignments.")
+      return
+    }
+    if (!assignmentLabourerId || !assignmentJamadarId || !assignmentDate) {
+      alert("Please select a labourer, Jamadar and effective date.")
+      return
+    }
+    if (assignmentSaving) return
+
+    setAssignmentSaving(true)
+    try {
+      const { error } = await supabase.rpc("assign_labourer_to_jamadar", {
+        p_labourer_worker_id: assignmentLabourerId,
+        p_jamadar_worker_id: assignmentJamadarId,
+        p_effective_from: assignmentDate,
+        p_notes: assignmentNotes.trim() || null,
+      })
+      if (error) throw error
+
+      alert("Jamadar assignment saved successfully.")
+      setAssignmentLabourerId("")
+      setAssignmentJamadarId("")
+      setAssignmentDate(getTodayDateInput())
+      setAssignmentNotes("")
+      await fetchAssignments()
+    } catch (error) {
+      alert(error.message || "Unable to save Jamadar assignment.")
+    } finally {
+      setAssignmentSaving(false)
+    }
+  }
+
+  const eligibleLabourers = workers.filter(
+    (worker) => worker.status === "active" &&
+      ["patheer", "bharai", "nakasi", "loading"].includes(String(worker.worker_type || "").toLowerCase())
+  )
+  const activeJamadarWorkers = workers.filter(
+    (worker) => worker.status === "active" && String(worker.worker_type || "").toLowerCase() === "jamadar"
+  )
+  const activeAssignmentByLabourer = new Map(
+    assignments.filter((item) => !item.effective_to).map((item) => [item.labourer_worker_id, item])
+  )
 
   const filteredWorkers = useMemo(() => {
     const term = search.trim().toLowerCase()
@@ -867,6 +953,77 @@ function handleEdit(worker) {
               </div>
             </div>
           </section>
+
+          {/* JAMADAR ASSIGNMENTS - ADMIN ONLY */}
+          {roleLoaded && isAdmin && (
+            <section className="rounded-3xl border border-orange-500/20 bg-[#0f223a] p-6 md:p-7 shadow-2xl">
+              <div className="mb-6">
+                <p className="inline-flex rounded-full px-3 py-1 text-xs font-semibold bg-orange-500/15 text-orange-200">Admin Only</p>
+                <h2 className="mt-3 text-2xl font-bold">Jamadar Assignments</h2>
+                <p className="mt-1 text-gray-400">Assign production labourers to Jamadars and retain reassignment history.</p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+                <div>
+                  <label className="mb-2 block text-xs uppercase tracking-[0.2em] text-gray-400">Labourer</label>
+                  <select value={assignmentLabourerId} onChange={(e) => setAssignmentLabourerId(e.target.value)} className="w-full rounded-xl bg-[#081a2f] border border-white/10 px-4 py-3 outline-none focus:border-orange-500">
+                    <option value="">Select labourer</option>
+                    {eligibleLabourers.map((worker) => {
+                      const current = activeAssignmentByLabourer.get(worker.id)
+                      const currentName = current?.jamadar?.name || workers.find((w) => w.id === current?.jamadar_worker_id)?.name
+                      return <option key={worker.id} value={worker.id}>{worker.name} ({titleCase(worker.worker_type)}){currentName ? ` — Current: ${currentName}` : " — Unassigned"}</option>
+                    })}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-2 block text-xs uppercase tracking-[0.2em] text-gray-400">Jamadar</label>
+                  <select value={assignmentJamadarId} onChange={(e) => setAssignmentJamadarId(e.target.value)} className="w-full rounded-xl bg-[#081a2f] border border-white/10 px-4 py-3 outline-none focus:border-orange-500">
+                    <option value="">Select Jamadar</option>
+                    {activeJamadarWorkers.map((worker) => <option key={worker.id} value={worker.id}>{worker.name}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-2 block text-xs uppercase tracking-[0.2em] text-gray-400">Effective From</label>
+                  <input type="date" value={assignmentDate} onChange={(e) => setAssignmentDate(e.target.value)} className="w-full rounded-xl bg-[#081a2f] border border-white/10 px-4 py-3 outline-none focus:border-orange-500" />
+                </div>
+                <div>
+                  <label className="mb-2 block text-xs uppercase tracking-[0.2em] text-gray-400">Notes (Optional)</label>
+                  <input type="text" value={assignmentNotes} onChange={(e) => setAssignmentNotes(e.target.value)} placeholder="Assignment notes" className="w-full rounded-xl bg-[#081a2f] border border-white/10 px-4 py-3 outline-none focus:border-orange-500" />
+                </div>
+              </div>
+              <div className="mt-4 flex flex-wrap items-center gap-3">
+                <button onClick={saveJamadarAssignment} disabled={assignmentSaving || assignmentLoading || eligibleLabourers.length === 0 || activeJamadarWorkers.length === 0} className="rounded-xl bg-orange-500 px-6 py-3 font-semibold text-white hover:opacity-90 disabled:opacity-50">
+                  {assignmentSaving ? "Saving Assignment..." : "Save Assignment / Reassign"}
+                </button>
+                <p className="text-xs text-gray-400">Reassignment closes the previous assignment one day before this effective date.</p>
+              </div>
+
+              <div className="mt-8">
+                <h3 className="mb-3 text-lg font-semibold">Assignment History</h3>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead><tr className="border-b border-gray-700 text-orange-300"><th className="py-3 pr-4">Labourer</th><th className="py-3 pr-4">Type</th><th className="py-3 pr-4">Jamadar</th><th className="py-3 pr-4">From</th><th className="py-3 pr-4">To</th><th className="py-3 pr-4">Status</th></tr></thead>
+                    <tbody>
+                      {assignmentLoading ? (
+                        <tr><td colSpan={6} className="py-5 text-gray-400">Loading assignments...</td></tr>
+                      ) : assignments.length === 0 ? (
+                        <tr><td colSpan={6} className="py-5 text-gray-400">No assignments recorded yet.</td></tr>
+                      ) : assignments.map((item) => (
+                        <tr key={item.id} className="border-b border-gray-800">
+                          <td className="py-3 pr-4 font-medium">{item.labourer?.name || workers.find((w) => w.id === item.labourer_worker_id)?.name || "Unknown worker"}</td>
+                          <td className="py-3 pr-4 capitalize">{workers.find((w) => w.id === item.labourer_worker_id)?.worker_type || "-"}</td>
+                          <td className="py-3 pr-4">{item.jamadar?.name || workers.find((w) => w.id === item.jamadar_worker_id)?.name || "Unknown Jamadar"}</td>
+                          <td className="py-3 pr-4 whitespace-nowrap">{item.effective_from}</td>
+                          <td className="py-3 pr-4 whitespace-nowrap">{item.effective_to || "—"}</td>
+                          <td className="py-3 pr-4"><span className={item.effective_to ? "text-gray-400" : "text-emerald-300"}>{item.effective_to ? "Previous" : "Active"}</span></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
+          )}
 
           {/* FILTERS */}
           <section className="bg-[#0f223a] border border-white/10 rounded-3xl p-5 md:p-6 shadow-2xl">
