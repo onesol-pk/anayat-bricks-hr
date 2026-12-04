@@ -38,6 +38,64 @@ function formatNumber(value) {
   }).format(Math.round(Number(value) || 0))
 }
 
+
+function formatRate(value) {
+  if (value === null || value === undefined || value === "") return null
+
+  return new Intl.NumberFormat("en-PK", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  }).format(Number(value) || 0)
+}
+
+function getWorkerRateLines(worker) {
+  const lines = []
+  const classification = worker.employment_classification || "independent_labour"
+
+  if (worker.worker_type === "driver") {
+    const rate = formatRate(worker.driver_rate_per_1000)
+    if (rate !== null) lines.push(`Driver: Rs ${rate} / 1,000`)
+    return lines
+  }
+
+  if (worker.worker_type === "jamadar") {
+    const production = formatRate(worker.production_rate_per_1000)
+    const commission = formatRate(worker.jamadar_commission_rate_per_1000)
+
+    if (production !== null) {
+      lines.push(`Production: Rs ${production} / 1,000`)
+    }
+    if (commission !== null) {
+      lines.push(`Commission: Rs ${commission} / 1,000`)
+    }
+    return lines
+  }
+
+  if (classification === "independent_labour") {
+    const production = formatRate(worker.production_rate_per_1000)
+    if (production !== null) {
+      lines.push(`Production: Rs ${production} / 1,000`)
+    }
+    return lines
+  }
+
+  const salaryType = worker.salary_type
+
+  if (salaryType === "fixed_monthly" || salaryType === "both") {
+    const monthly = formatRate(worker.monthly_salary)
+    if (monthly !== null) lines.push(`Monthly: Rs ${monthly}`)
+  }
+
+  if (salaryType === "per_1000" || salaryType === "both") {
+    const production = formatRate(worker.production_rate_per_1000)
+    if (production !== null) {
+      lines.push(`Production: Rs ${production} / 1,000`)
+    }
+  }
+
+  return lines
+}
+
 function titleCase(value) {
   return String(value || "")
     .toLowerCase()
@@ -888,6 +946,7 @@ function handleEdit(worker) {
                   <tr className="border-b border-gray-700 text-orange-400">
                     <th className="py-3 pr-4">Name</th>
                     <th className="py-3 pr-4">Type</th>
+                    <th className="py-3 pr-4">Current Rate</th>
                     <th className="py-3 pr-4">Phone</th>
                     <th className="py-3 pr-4">Join Date</th>
                     <th className="py-3 pr-4">Current Peshgi</th>
@@ -899,13 +958,13 @@ function handleEdit(worker) {
                 <tbody>
                   {loading ? (
                     <tr>
-                      <td className="py-6 text-gray-400" colSpan={7}>
+                      <td className="py-6 text-gray-400" colSpan={8}>
                         Loading workers...
                       </td>
                     </tr>
                   ) : filteredWorkers.length === 0 ? (
                     <tr>
-                      <td className="py-6 text-gray-400" colSpan={7}>
+                      <td className="py-6 text-gray-400" colSpan={8}>
                         No workers found for the selected filter.
                       </td>
                     </tr>
@@ -915,6 +974,22 @@ function handleEdit(worker) {
                         <td className="py-4 pr-4 font-medium">{worker.name}</td>
                         <td className="py-4 pr-4 capitalize">
                           {worker.worker_type}
+                        </td>
+                        <td className="py-4 pr-4">
+                          <div className="min-w-[190px] space-y-1">
+                            {getWorkerRateLines(worker).length > 0 ? (
+                              getWorkerRateLines(worker).map((line) => (
+                                <div
+                                  key={line}
+                                  className="text-emerald-300 text-sm font-medium whitespace-nowrap"
+                                >
+                                  {line}
+                                </div>
+                              ))
+                            ) : (
+                              <span className="text-gray-500">Not set</span>
+                            )}
+                          </div>
                         </td>
                         <td className="py-4 pr-4">{worker.phone}</td>
                         <td className="py-4 pr-4">
