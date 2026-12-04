@@ -87,6 +87,8 @@ export default function LedgerPage() {
     totalEarnings: 0,
     totalAdvances: 0,
     totalDeductions: 0,
+    commissionEarnings: 0,
+    jamadarCommissionDeductions: 0,
     currentPeshgi: 0,
     carryForward: 0,
     finalWeeklySalary: 0,
@@ -146,10 +148,10 @@ export default function LedgerPage() {
         advancesRes,
         deductionsRes,
         financialHistoryRes,
+        commissionRes,
         financialAllRes,
         settlementRes,
         previousSettlementRes,
-        adjustmentRes,
       ] = await Promise.all([
         supabase
           .from("work_entries")
@@ -188,6 +190,19 @@ export default function LedgerPage() {
 
         supabase
           .from("worker_financial_transactions")
+          .select("transaction_type, amount, transaction_date, notes")
+          .eq("worker_id", selectedWorker)
+          .in("transaction_type", [
+            "jamadar_deduction",
+            "jamadar_commission",
+            "jamadar_deduction_reversal",
+            "jamadar_commission_reversal",
+          ])
+          .gte("transaction_date", dateFrom)
+          .lte("transaction_date", dateTo),
+
+        supabase
+          .from("worker_financial_transactions")
           .select("transaction_type, amount")
           .eq("worker_id", selectedWorker)
           .in("transaction_type", [
@@ -215,19 +230,13 @@ export default function LedgerPage() {
           .order("week_start", { ascending: false })
           .limit(1)
           .maybeSingle(),
-
-        supabase
-          .from("weekly_rate_adjustments")
-          .select("id, week_start, total_bricks, original_average_rate, agreed_rate, original_earnings, revised_earnings, earnings_difference, peshgi_adjustment, reason")
-          .eq("worker_id", selectedWorker)
-          .eq("week_start", dateFrom)
-          .maybeSingle(),
       ])
 
       if (workRes.error) throw workRes.error
       if (advancesRes.error) throw advancesRes.error
       if (deductionsRes.error) throw deductionsRes.error
       if (financialHistoryRes.error) throw financialHistoryRes.error
+      if (commissionRes.error) throw commissionRes.error
       if (financialAllRes.error) throw financialAllRes.error
       if (settlementRes.error && settlementRes.error.code !== "PGRST116") {
         throw settlementRes.error
@@ -235,51 +244,55 @@ export default function LedgerPage() {
       if (previousSettlementRes.error && previousSettlementRes.error.code !== "PGRST116") {
         throw previousSettlementRes.error
       }
-      if (adjustmentRes.error && adjustmentRes.error.code !== "PGRST116") {
-        throw adjustmentRes.error
-      }
 
-      const weeklyAdjustment = adjustmentRes.data || null
       const workData = workRes.data || []
       const advancesData = advancesRes.data || []
       const deductionsData = deductionsRes.data || []
       const financialHistoryData = financialHistoryRes.data || []
+      const commissionData = commissionRes.data || []
       const financialAllData = financialAllRes.data || []
 
       const bricksMade = workData.reduce((sum, item) => {
         return sum + (Number(item.bricks) || 0)
       }, 0)
 
-      const originalTotalEarnings = workData.reduce((sum, item) => {
+      const totalEarnings = workData.reduce((sum, item) => {
         return sum + (Number(item.total_amount) || 0)
       }, 0)
-
-      // Use the approved weekly rate adjustment when one exists.
-      // Original Work Entry rows and amounts remain unchanged.
-      const totalEarnings = weeklyAdjustment
-        ? Number(weeklyAdjustment.revised_earnings) || 0
-        : originalTotalEarnings
 
       const totalAdvances = advancesData.reduce((sum, item) => {
         return sum + (Number(item.amount) || 0)
       }, 0)
 
-      const totalDeductions = deductionsData.reduce((sum, item) => {
+      const ordinaryDeductions = deductionsData.reduce((sum, item) => {
         return sum + (Number(item.amount) || 0)
       }, 0)
 
+      const commissionEarnings = commissionData.reduce((sum, item) => {
+        if (item.transaction_type === "jamadar_commission") return sum + (Number(item.amount) || 0)
+        if (item.transaction_type === "jamadar_commission_reversal") return sum - (Number(item.amount) || 0)
+        return sum
+      }, 0)
+
+      const jamadarCommissionDeductions = commissionData.reduce((sum, item) => {
+        if (item.transaction_type === "jamadar_deduction") return sum + (Number(item.amount) || 0)
+        if (item.transaction_type === "jamadar_deduction_reversal") return sum - (Number(item.amount) || 0)
+        return sum
+      }, 0)
+
+      const totalDeductions = ordinaryDeductions + jamadarCommissionDeductions
+      const totalEarningsWithCommission = totalEarnings + commissionEarnings
+
       const currentPeshgi = calculateCurrentPeshgi(financialAllData)
 
-      const previousFinalBalance = Number(
-        previousSettlementRes?.data?.final_balance
-      ) || 0
-
       const carryForward =
-        previousFinalBalance < 0 ? previousFinalBalance : 0
+        Number(previousSettlementRes?.final_balance) < 0
+          ? Number(previousSettlementRes.final_balance)
+          : 0
 
       const finalWeeklySalary =
         carryForward +
-        totalEarnings -
+        totalEarningsWithCommission -
         totalAdvances -
         totalDeductions
 
@@ -321,6 +334,18 @@ export default function LedgerPage() {
         })
       })
 
+      commissionData.forEach((item) => {
+        const amount = Number(item.amount) || 0
+        const isReversal = item.transaction_type.endsWith("_reversal")
+        const isLabourerDeduction = item.transaction_type.startsWith("jamadar_deduction")
+        combinedTransactions.push({
+          date: item.transaction_date,
+          type: isLabourerDeduction ? (isReversal ? "Jamadar Commission Reversal" : "Jamadar Commission") : (isReversal ? "Commission Reversal" : "Commission"),
+          details: item.notes || (isLabourerDeduction ? "Jamadar commission" : "Commission"),
+          amount: isLabourerDeduction ? (isReversal ? amount : -amount) : (isReversal ? -amount : amount),
+        })
+      })
+
       financialHistoryData.forEach((item) => {
         const amount = Number(item.amount) || 0
 
@@ -340,26 +365,17 @@ export default function LedgerPage() {
         })
       })
 
-      if (weeklyAdjustment) {
-        const earningsDifference = Number(weeklyAdjustment.earnings_difference) || 0
-
-        combinedTransactions.push({
-          date: weeklyAdjustment.week_start,
-          type: "Weekly Rate Adjustment",
-          details: `Agreed rate Rs ${formatMoney(weeklyAdjustment.agreed_rate)} per 1,000 bricks; revised earnings Rs ${formatMoney(weeklyAdjustment.revised_earnings)}`,
-          amount: earningsDifference,
-        })
-      }
-
       combinedTransactions.sort((a, b) => new Date(a.date) - new Date(b.date))
 
       setWorkerInfo(workerData)
       setTransactions(combinedTransactions)
       setSummary({
         bricksMade,
-        totalEarnings,
+        totalEarnings: totalEarningsWithCommission,
         totalAdvances,
         totalDeductions,
+        commissionEarnings,
+        jamadarCommissionDeductions,
         currentPeshgi,
         carryForward,
         finalWeeklySalary,
@@ -382,6 +398,8 @@ export default function LedgerPage() {
       earnings: summary.totalEarnings,
       advances: summary.totalAdvances,
       deductions: summary.totalDeductions,
+      commission_earnings: summary.commissionEarnings,
+      jamadar_commission_deductions: summary.jamadarCommissionDeductions,
       previous_balance: summary.carryForward,
       final_balance: summary.finalWeeklySalary,
       payment_status: "paid",
@@ -563,6 +581,9 @@ export default function LedgerPage() {
               <h2 className="text-3xl font-bold text-orange-300 mt-2">
                 Rs {formatMoney(summary.totalEarnings)}
               </h2>
+              {summary.commissionEarnings > 0 && (
+                <p className="text-sm text-emerald-300 mt-2">Includes Commission: Rs {formatMoney(summary.commissionEarnings)}</p>
+              )}
             </div>
 
             <div className="bg-[#0f223a] rounded-3xl border border-orange-500/20 p-6 shadow-2xl">
@@ -577,6 +598,9 @@ export default function LedgerPage() {
               <h2 className="text-3xl font-bold text-orange-300 mt-2">
                 Rs {formatMoney(summary.totalDeductions)}
               </h2>
+              {summary.jamadarCommissionDeductions > 0 && (
+                <p className="text-sm text-rose-300 mt-2">Jamadar Commission: Rs {formatMoney(summary.jamadarCommissionDeductions)}</p>
+              )}
             </div>
 
             <div className="bg-[#0f223a] rounded-3xl border border-orange-500/20 p-6 shadow-2xl">
