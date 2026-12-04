@@ -50,6 +50,7 @@ export default function WorkersPage() {
   const [filter, setFilter] = useState("all")
   const [search, setSearch] = useState("")
   const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
 
   const [name, setName] = useState("")
   const [phone, setPhone] = useState("")
@@ -58,6 +59,54 @@ export default function WorkersPage() {
   const [openingPeshgi, setOpeningPeshgi] = useState("")
   const [joiningDate, setJoiningDate] = useState(getTodayDateInput())
   const [notes, setNotes] = useState("")
+
+  // User permissions
+  const [isAdmin, setIsAdmin] = useState(false)
+  const [roleLoaded, setRoleLoaded] = useState(false)
+  
+  // Employment and payment settings
+  const [employmentClassification, setEmploymentClassification] =
+    useState("independent_labour")
+  
+  const [salaryType, setSalaryType] = useState("")
+  const [monthlySalary, setMonthlySalary] = useState("")
+  const [productionRate, setProductionRate] = useState("")
+  const [driverRate, setDriverRate] = useState("")
+  const [jamadarCommissionRate, setJamadarCommissionRate] = useState("")
+
+  useEffect(() => {
+  async function fetchUserRole() {
+    try {
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser()
+
+      if (authError || !user) {
+        setIsAdmin(false)
+        return
+      }
+
+      const { data: profile, error } = await supabase
+        .from("profiles")
+        .select("role")
+        .eq("id", user.id)
+        .single()
+
+      if (error) {
+        console.error("Failed to load user role:", error)
+        setIsAdmin(false)
+        return
+      }
+
+      setIsAdmin(profile?.role === "admin")
+    } finally {
+      setRoleLoaded(true)
+    }
+  }
+
+  fetchUserRole()
+}, [])
 
   const [editingWorker, setEditingWorker] = useState(null)
 
@@ -142,33 +191,155 @@ export default function WorkersPage() {
     return { total, active, terminated, totalPeshgi }
   }, [workers])
 
-  async function saveWorker() {
-    if (!name || !phone || !joiningDate) {
-      alert("Please fill all required fields")
+
+
+
+async function saveWorker() {
+  if (!roleLoaded) {
+    alert("Please wait while user permissions are loading.")
+    return
+  }
+
+  if (!name.trim() || !phone.trim() || !joiningDate) {
+    alert("Please enter the worker name, phone number, and joining date.")
+    return
+  }
+
+  if (openingPeshgi.trim() !== "") {
+    const openingAmount = Number(openingPeshgi)
+    if (!Number.isFinite(openingAmount) || openingAmount < 0) {
+      alert("Opening Peshgi must be a valid non-negative amount.")
+      return
+    }
+  }
+
+  if (isAdmin) {
+    if (
+      employmentClassification !== "independent_labour" &&
+      !salaryType
+    ) {
+      alert("Please select an Earning Method.")
       return
     }
 
-    const workerPayload = {
-      name,
-      phone,
-      cnic,
-      worker_type: workerType,
-      joining_date: joiningDate,
-      notes,
+    if (
+      (salaryType === "fixed_monthly" || salaryType === "both") &&
+      monthlySalary.trim() === ""
+    ) {
+      alert("Please enter the Monthly Salary.")
+      return
     }
 
+    if (
+      (salaryType === "fixed_monthly" || salaryType === "both") &&
+      (!Number.isFinite(Number(monthlySalary)) || Number(monthlySalary) < 0)
+    ) {
+      alert("Monthly Salary must be a valid non-negative amount.")
+      return
+    }
+
+    const needsProductionRate =
+      workerType !== "driver" &&
+      (
+        employmentClassification === "independent_labour" ||
+        salaryType === "per_1000" ||
+        salaryType === "both"
+      )
+
+    if (needsProductionRate && productionRate.trim() === "") {
+      alert("Please enter the Production Rate per 1,000 Bricks.")
+      return
+    }
+
+    if (
+      needsProductionRate &&
+      (!Number.isFinite(Number(productionRate)) || Number(productionRate) < 0)
+    ) {
+      alert("Production Rate must be a valid non-negative amount.")
+      return
+    }
+
+    if (workerType === "driver") {
+      if (driverRate.trim() === "") {
+        alert("Please enter the Driver Rate per 1,000 Bricks.")
+        return
+      }
+
+      if (!Number.isFinite(Number(driverRate)) || Number(driverRate) < 0) {
+        alert("Driver Rate must be a valid non-negative amount.")
+        return
+      }
+    }
+
+    if (workerType === "jamadar") {
+      if (jamadarCommissionRate.trim() === "") {
+        alert("Please enter the Jamadar Commission per 1,000 Bricks.")
+        return
+      }
+
+      if (
+        !Number.isFinite(Number(jamadarCommissionRate)) ||
+        Number(jamadarCommissionRate) < 0
+      ) {
+        alert("Jamadar Commission Rate must be a valid non-negative amount.")
+        return
+      }
+    }
+  }
+
+  const workerPayload = {
+    name: name.trim(),
+    phone: phone.trim(),
+    cnic: cnic.trim(),
+    worker_type: workerType,
+    joining_date: joiningDate,
+    notes: notes.trim(),
+  }
+
+  if (isAdmin) {
+    workerPayload.employment_classification = employmentClassification
+
+    // Independent Labour uses production pay, not a separate salary method.
+    workerPayload.salary_type =
+      employmentClassification === "independent_labour"
+        ? null
+        : salaryType || null
+
+    // Save an entered value; otherwise preserve the previous saved value.
+    workerPayload.monthly_salary =
+      monthlySalary.trim() !== ""
+        ? Number(monthlySalary)
+        : editingWorker?.monthly_salary ?? null
+
+    workerPayload.production_rate_per_1000 =
+      workerType !== "driver" && productionRate.trim() !== ""
+        ? Number(productionRate)
+        : editingWorker?.production_rate_per_1000 ?? null
+
+    workerPayload.driver_rate_per_1000 =
+      workerType === "driver" && driverRate.trim() !== ""
+        ? Number(driverRate)
+        : editingWorker?.driver_rate_per_1000 ?? null
+
+    workerPayload.jamadar_commission_rate_per_1000 =
+      workerType === "jamadar" && jamadarCommissionRate.trim() !== ""
+        ? Number(jamadarCommissionRate)
+        : editingWorker?.jamadar_commission_rate_per_1000 ?? null
+  }
+
+  if (saving) return
+  setSaving(true)
+
+  try {
     if (editingWorker) {
       const { error } = await supabase
         .from("workers")
         .update(workerPayload)
         .eq("id", editingWorker.id)
 
-      if (error) {
-        alert(error.message)
-        return
-      }
+      if (error) throw error
 
-      alert("Worker updated successfully")
+      alert("Worker updated successfully.")
     } else {
       const { data: newWorker, error } = await supabase
         .from("workers")
@@ -181,10 +352,7 @@ export default function WorkersPage() {
         .select()
         .single()
 
-      if (error) {
-        alert(error.message)
-        return
-      }
+      if (error) throw error
 
       if (Number(openingPeshgi) > 0) {
         const { error: peshgiError } = await supabase
@@ -201,44 +369,83 @@ export default function WorkersPage() {
 
         if (peshgiError) {
           alert(
-            "Worker created, but opening peshgi was not saved: " +
+            "Worker was created, but Opening Peshgi could not be saved: " +
               peshgiError.message
           )
-          resetForm()
-          fetchWorkers()
+          await fetchWorkers()
           return
         }
       }
 
-      alert("Worker created successfully")
+      alert("Worker created successfully.")
     }
 
     resetForm()
-    fetchWorkers()
+    await fetchWorkers()
+  } catch (error) {
+    alert(error.message || "Unable to save worker.")
+  } finally {
+    setSaving(false)
   }
+}
 
-  function resetForm() {
-    setName("")
-    setPhone("")
-    setCnic("")
-    setWorkerType("patheer")
-    setOpeningPeshgi("")
-    setJoiningDate(getTodayDateInput())
-    setNotes("")
-    setEditingWorker(null)
-  }
+function resetForm() {
+  setName("")
+  setPhone("")
+  setCnic("")
+  setWorkerType("patheer")
+  setOpeningPeshgi("")
+  setJoiningDate(getTodayDateInput())
+  setNotes("")
+  setEditingWorker(null)
 
-  function handleEdit(worker) {
-    setEditingWorker(worker)
-    setName(worker.name || "")
-    setPhone(worker.phone || "")
-    setCnic(worker.cnic || "")
-    setWorkerType(worker.worker_type || "patheer")
-    setJoiningDate(worker.joining_date || getTodayDateInput())
-    setNotes(worker.notes || "")
-    setOpeningPeshgi("")
-    window.scrollTo({ top: 0, behavior: "smooth" })
-  }
+  // Reset employment and payment settings
+  setEmploymentClassification("independent_labour")
+  setSalaryType("")
+  setMonthlySalary("")
+  setProductionRate("")
+  setDriverRate("")
+  setJamadarCommissionRate("")
+}
+
+function handleEdit(worker) {
+  setEditingWorker(worker)
+
+  setName(worker.name || "")
+  setPhone(worker.phone || "")
+  setCnic(worker.cnic || "")
+  setWorkerType(worker.worker_type || "patheer")
+  setJoiningDate(worker.joining_date || getTodayDateInput())
+  setNotes(worker.notes || "")
+  setOpeningPeshgi("")
+
+  // Load saved employment and payment settings
+  setEmploymentClassification(
+    worker.employment_classification || "independent_labour"
+  )
+  setSalaryType(worker.salary_type || "")
+  setMonthlySalary(
+    worker.monthly_salary != null ? String(worker.monthly_salary) : ""
+  )
+  setProductionRate(
+    worker.production_rate_per_1000 != null
+      ? String(worker.production_rate_per_1000)
+      : ""
+  )
+  setDriverRate(
+    worker.driver_rate_per_1000 != null
+      ? String(worker.driver_rate_per_1000)
+      : ""
+  )
+  setJamadarCommissionRate(
+    worker.jamadar_commission_rate_per_1000 != null
+      ? String(worker.jamadar_commission_rate_per_1000)
+      : ""
+  )
+
+  window.scrollTo({ top: 0, behavior: "smooth" })
+}
+
 
   async function terminateWorker(workerId) {
     const confirmAction = confirm(
@@ -404,6 +611,7 @@ export default function WorkersPage() {
                   />
                 </div>
 
+                
                 <div>
                   <label className="block text-xs uppercase tracking-[0.2em] text-gray-400 mb-2">
                     Worker Type
@@ -417,8 +625,127 @@ export default function WorkersPage() {
                     <option value="bharai">Bharai</option>
                     <option value="nakasi">Nakasi</option>
                     <option value="loading">Loading</option>
+                    <option value="driver">Driver</option>
+                    <option value="jamadar">Jamadar</option>
                   </select>
                 </div>
+
+                {roleLoaded && isAdmin && (
+                  <div className="md:col-span-2 xl:col-span-3 rounded-2xl border border-orange-500/20 bg-[#081a2f] p-5 space-y-4">
+                    <h3 className="text-lg font-semibold text-orange-300">
+                      Employment & Payment Settings
+                    </h3>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs uppercase tracking-[0.2em] text-gray-400 mb-2">
+                          Employment Classification
+                        </label>
+                        <select
+                          value={employmentClassification}
+                          onChange={(e) => setEmploymentClassification(e.target.value)}
+                          className="w-full rounded-xl bg-[#0f223a] border border-white/10 px-4 py-3 outline-none focus:border-orange-500"
+                        >
+                          <option value="independent_labour">Independent Labour</option>
+                          <option value="fixed_salary">Fixed Salary</option>
+                          <option value="jamadar_commission">Jamadar Commission</option>
+                        </select>
+                      </div>
+
+                      {employmentClassification !== "independent_labour" && (
+                        <div>
+                          <label className="block text-xs uppercase tracking-[0.2em] text-gray-400 mb-2">
+                            Earning Method
+                          </label>
+                          <select
+                            value={salaryType}
+                            onChange={(e) => setSalaryType(e.target.value)}
+                            className="w-full rounded-xl bg-[#0f223a] border border-white/10 px-4 py-3 outline-none focus:border-orange-500"
+                          >
+                            <option value="">Select earning method</option>
+                            <option value="fixed_monthly">Fixed Monthly</option>
+                            <option value="per_1000">Per 1,000 Bricks</option>
+                            <option value="both">Both</option>
+                          </select>
+                        </div>
+                      )}
+
+                      {(salaryType === "fixed_monthly" || salaryType === "both") && (
+                        <div>
+                          <label className="block text-xs uppercase tracking-[0.2em] text-gray-400 mb-2">
+                            Monthly Salary (Rs.)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={monthlySalary}
+                            onChange={(e) => setMonthlySalary(e.target.value)}
+                            placeholder="Enter monthly salary"
+                            className="w-full rounded-xl bg-[#0f223a] border border-white/10 px-4 py-3 outline-none focus:border-orange-500"
+                          />
+                        </div>
+                      )}
+
+                      {workerType !== "driver" &&
+                      (
+                        employmentClassification === "independent_labour" ||
+                        salaryType === "per_1000" ||
+                        salaryType === "both"
+                      ) && (
+                          <div>
+                            <label className="block text-xs uppercase tracking-[0.2em] text-gray-400 mb-2">
+                              Production Rate per 1,000 Bricks (Rs.)
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={productionRate}
+                              onChange={(e) => setProductionRate(e.target.value)}
+                              placeholder="Enter production rate"
+                              className="w-full rounded-xl bg-[#0f223a] border border-white/10 px-4 py-3 outline-none focus:border-orange-500"
+                            />
+                          </div>
+                        )}
+
+                      {workerType === "driver" && (
+                        <div>
+                          <label className="block text-xs uppercase tracking-[0.2em] text-gray-400 mb-2">
+                            Driver Rate per 1,000 Bricks (Rs.)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={driverRate}
+                            onChange={(e) => setDriverRate(e.target.value)}
+                            placeholder="Enter driver rate"
+                            className="w-full rounded-xl bg-[#0f223a] border border-white/10 px-4 py-3 outline-none focus:border-orange-500"
+                          />
+                        </div>
+                      )}
+
+                      {workerType === "jamadar" && (
+                        <div>
+                          <label className="block text-xs uppercase tracking-[0.2em] text-gray-400 mb-2">
+                            Jamadar Commission per 1,000 Bricks (Rs.)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={jamadarCommissionRate}
+                            onChange={(e) => setJamadarCommissionRate(e.target.value)}
+                            placeholder="Enter commission rate"
+                            className="w-full rounded-xl bg-[#0f223a] border border-white/10 px-4 py-3 outline-none focus:border-orange-500"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
 
                 <div>
                   <label className="block text-xs uppercase tracking-[0.2em] text-gray-400 mb-2">
@@ -461,9 +788,14 @@ export default function WorkersPage() {
               <div className="flex flex-wrap gap-3 mt-6">
                 <button
                   onClick={saveWorker}
-                  className="rounded-xl bg-orange-500 px-6 py-3 font-semibold text-white hover:opacity-90 transition"
+                  disabled={!roleLoaded || saving}
+                  className="rounded-xl bg-orange-500 px-6 py-3 font-semibold text-white hover:opacity-90 transition disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  {editingWorker ? "Update Worker" : "Create Worker"}
+                  {saving
+                    ? "Saving..."
+                    : editingWorker
+                      ? "Update Worker"
+                      : "Create Worker"}
                 </button>
 
                 {editingWorker && (
