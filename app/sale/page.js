@@ -1,112 +1,160 @@
-                        <td className="py-3 pr-4 capitalize">
-                          {sale.sale_type || "-"}
-                        </td>
-                        <td className="py-3 pr-4 capitalize">
-                          {sale.brick_type || "-"}
-                        </td>
-                        <td className="py-3 pr-4">{formatMoney(sale.quantity)}</td>
-                        <td className="py-3 pr-4">Rs {formatMoney(sale.rate)}</td>
-                        <td className="py-3 pr-4 text-orange-300 font-semibold">
-                          Rs {formatMoney(sale.total_amount)}
-                        </td>
-                        <td className="py-3 pr-4 text-emerald-300 font-semibold">
-                          Rs {formatMoney(sale.paid_amount)}
-                        </td>
-                        <td className="py-3 pr-4 text-sky-300 font-semibold">
-                          Rs {formatMoney(sale.balance_after)}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        </div>
-      </div>
+"use client"
 
-      {showSaleConfirmation && (
-        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-          <div className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-3xl border border-white/15 bg-[#0f223a] p-6 shadow-2xl">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <p className="text-xs uppercase tracking-[0.25em] text-orange-300">Final review</p>
-                <h2 className="mt-2 text-2xl font-bold text-white">Confirm Sale Details</h2>
-                <p className="mt-1 text-sm text-gray-400">Nothing is saved until you select Confirm &amp; Save.</p>
-              </div>
-              <button type="button" disabled={loading} onClick={() => setShowSaleConfirmation(false)} className="rounded-lg border border-white/10 px-3 py-2 text-gray-300 hover:bg-white/5 disabled:opacity-50" aria-label="Close confirmation">✕</button>
-            </div>
+import Link from "next/link"
+import { useRouter } from "next/navigation"
+import { useEffect, useMemo, useState } from "react"
+import { createClient } from "@supabase/supabase-js"
 
-            <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="rounded-xl border border-white/10 bg-white/5 p-4">
-                <p className="text-xs uppercase tracking-wider text-gray-400">Customer</p>
-                <p className="mt-1 font-semibold text-white">{selectedCustomer?.name || "-"}</p>
-                <p className="text-sm text-gray-300">{selectedCustomer?.phone || "-"}</p>
-                <p className="mt-2 text-sm text-gray-300">{titleCase(customerType)} · {saleDate}</p>
-              </div>
-              <div className="rounded-xl border border-white/10 bg-white/5 p-4">
-                <p className="text-xs uppercase tracking-wider text-gray-400">Payment summary</p>
-                <p className="mt-1 text-sm text-gray-300">Grand total: <strong className="text-white">Rs {formatMoney(grandTotal)}</strong></p>
-                <p className="text-sm text-gray-300">Paid: <strong className="text-white">Rs {formatMoney(effectivePaidAmount)}</strong></p>
-                <p className="text-sm text-gray-300">Balance after: <strong className="text-sky-300">Rs {formatMoney(currentBalanceAfter)}</strong></p>
-              </div>
-            </div>
+const supabase = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL,
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+)
 
-            <div className="mt-4 overflow-x-auto rounded-xl border border-white/10">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-white/5 text-orange-200">
-                  <tr><th className="p-3">Brick</th><th className="p-3">Quantity</th><th className="p-3">Rate / 1000</th><th className="p-3">Total</th></tr>
-                </thead>
-                <tbody>
-                  {validLineItems.map((item) => (
-                    <tr key={item.id} className="border-t border-white/10">
-                      <td className="p-3 text-white">{titleCase(item.brickType)}</td>
-                      <td className="p-3 text-gray-200">{formatMoney(item.quantity)}</td>
-                      <td className="p-3 text-gray-200">Rs {formatMoney(item.rate)}</td>
-                      <td className="p-3 font-semibold text-orange-200">Rs {formatMoney((item.quantity / 1000) * item.rate)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+const SALE_BRICK_TYPES = [
+  "awal",
+  "dome",
+  "tirak",
+  "tile",
+  "special",
+  "kachi kali",
+  "roray",
+]
 
-            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="rounded-xl border border-white/10 bg-white/5 p-4">
-                <p className="text-xs uppercase tracking-wider text-gray-400">Transport details</p>
-                <p className="mt-1 text-sm text-white">Driver: {selectedDriver?.name || "No driver selected"}</p>
-                <p className="text-sm text-gray-300">Phone: {selectedDriver?.phone || "-"}</p>
-                <p className="text-sm text-gray-300">Tractor: {titleCase(tractorType)}</p>
-                <p className="text-sm text-gray-300">Driver rate: Rs {formatMoney(selectedDriver?.driver_rate_per_1000)} / 1,000 bricks</p>
-              </div>
-              <div className="rounded-xl border border-white/10 bg-white/5 p-4">
-                <p className="text-xs uppercase tracking-wider text-gray-400">Internal expense — not printed on receipt</p>
-                <p className="mt-1 text-lg font-semibold text-orange-200">Tractor trip: Rs {formatMoney(tractorTripExpense)}</p>
-                <p className="mt-2 text-sm text-gray-300">Total quantity: {formatMoney(totalQuantity)} bricks</p>
-                <p className="text-sm text-gray-300">Notes: {notes.trim() || "-"}</p>
-              </div>
-            </div>
+const STOCK_BRICK_TYPES = [
+  "awal",
+  "dome",
+  "tirak",
+  "tile",
+  "special",
+  "kachi kali",
+]
 
-            <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-              <button type="button" disabled={loading} onClick={() => setShowSaleConfirmation(false)} className="rounded-xl border border-white/10 bg-white/5 px-5 py-3 font-semibold text-gray-200 hover:bg-white/10 disabled:opacity-50">Go Back &amp; Edit</button>
-              <button type="button" disabled={loading} onClick={confirmSave} className="rounded-xl bg-orange-500 px-6 py-3 font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60">
-                {loading ? "Saving Sale..." : "Confirm & Save"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+const TRACTOR_TYPES = ["russi", "messy", "fiat", "other"]
 
-      <style jsx global>{`
-        @media print {
-          body {
-            background: #fff !important;
-          }
-
-          .no-print {
-            display: none !important;
-          }
-        }
-      `}</style>
-    </div>
-  )
+function getTodayDateInput() {
+  const now = new Date()
+  const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000)
+  return local.toISOString().split("T")[0]
 }
+
+function formatMoney(value) {
+  const number = Number(value) || 0
+  return new Intl.NumberFormat("en-PK", {
+    maximumFractionDigits: 0,
+  }).format(Math.round(number))
+}
+
+function titleCase(value) {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
+function emptyStockMap() {
+  return Object.fromEntries(STOCK_BRICK_TYPES.map((type) => [type, 0]))
+}
+
+function calculateStockFromMovements(movements = []) {
+  const stock = emptyStockMap()
+
+  for (const item of movements) {
+    const brickType = String(item.brick_type || "").toLowerCase()
+    const qty = Number(item.quantity) || 0
+    const movementType = String(item.movement_type || "").toLowerCase()
+    const sourceModule = String(item.source_module || "").toLowerCase()
+
+    if (!STOCK_BRICK_TYPES.includes(brickType)) continue
+
+    const isIn =
+      movementType === "in" ||
+      movementType === "add" ||
+      movementType === "credit" ||
+      sourceModule === "nakasi"
+
+    const isOut =
+      movementType === "out" ||
+      movementType === "subtract" ||
+      movementType === "debit" ||
+      sourceModule === "sale"
+
+    if (isIn) stock[brickType] += qty
+    if (isOut) stock[brickType] -= qty
+  }
+
+  return stock
+}
+
+function makeRow(brickType = "awal") {
+  return {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    brickType,
+    quantity: "",
+    rate: "",
+  }
+}
+
+export default function SalePage() {
+  const router = useRouter()
+  const [customers, setCustomers] = useState([])
+  const [sales, setSales] = useState([])
+  const [stockMovements, setStockMovements] = useState([])
+  const [drivers, setDrivers] = useState([])
+  const [loading, setLoading] = useState(true)
+
+  const [customerId, setCustomerId] = useState("")
+  const [saleDate, setSaleDate] = useState(getTodayDateInput())
+  const [paidAmount, setPaidAmount] = useState("")
+  const [driverId, setDriverId] = useState("")
+  const [tractorTripExpense, setTractorTripExpense] = useState("")
+  const [tractorType, setTractorType] = useState("russi")
+  const [notes, setNotes] = useState("")
+  const [lineItems, setLineItems] = useState([makeRow("awal")])
+
+  const [savedSale, setSavedSale] = useState(null)
+  const [showSaleConfirmation, setShowSaleConfirmation] = useState(false)
+
+  useEffect(() => {
+    fetchData()
+  }, [])
+
+  useEffect(() => {
+    if (!customerId && customers.length > 0) {
+      setCustomerId(String(customers[0].id))
+    }
+  }, [customers, customerId])
+
+  const selectedCustomer = useMemo(() => {
+    return customers.find((customer) => String(customer.id) === String(customerId))
+  }, [customers, customerId])
+
+  const selectedDriver = useMemo(() => {
+    return drivers.find((driver) => String(driver.id) === String(driverId)) || null
+  }, [drivers, driverId])
+
+  const customerType = String(selectedCustomer?.customer_type || "cash").toLowerCase()
+  const isCashSale = customerType === "cash"
+
+  const previousBalance = Number(
+    selectedCustomer?.current_balance ?? selectedCustomer?.opening_balance ?? 0
+  ) || 0
+
+  const validLineItems = useMemo(() => {
+    return lineItems
+      .map((row) => ({
+        id: row.id,
+        brickType: String(row.brickType || "").toLowerCase(),
+        quantity: Number(row.quantity) || 0,
+        rate: Number(row.rate) || 0,
+      }))
+      .filter(
+        (row) =>
+          row.brickType &&
+          row.quantity > 0 &&
+          row.rate > 0
+      )
+  }, [lineItems])
+
+  const totalQuantity = useMemo(() => {
+    return validLineItems.reduce((sum, row) => sum + row.quantity, 0)
+  }, [validLineItems])
