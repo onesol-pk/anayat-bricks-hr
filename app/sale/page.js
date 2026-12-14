@@ -99,13 +99,14 @@ export default function SalePage() {
   const [customers, setCustomers] = useState([])
   const [sales, setSales] = useState([])
   const [stockMovements, setStockMovements] = useState([])
+  const [drivers, setDrivers] = useState([])
   const [loading, setLoading] = useState(true)
 
   const [customerId, setCustomerId] = useState("")
   const [saleDate, setSaleDate] = useState(getTodayDateInput())
   const [paidAmount, setPaidAmount] = useState("")
-  const [driverName, setDriverName] = useState("")
-  const [driverPhone, setDriverPhone] = useState("")
+  const [driverId, setDriverId] = useState("")
+  const [tractorTripExpense, setTractorTripExpense] = useState("")
   const [tractorType, setTractorType] = useState("russi")
   const [notes, setNotes] = useState("")
   const [lineItems, setLineItems] = useState([makeRow("awal")])
@@ -125,6 +126,10 @@ export default function SalePage() {
   const selectedCustomer = useMemo(() => {
     return customers.find((customer) => String(customer.id) === String(customerId))
   }, [customers, customerId])
+
+  const selectedDriver = useMemo(() => {
+    return drivers.find((driver) => String(driver.id) === String(driverId)) || null
+  }, [drivers, driverId])
 
   const customerType = String(selectedCustomer?.customer_type || "cash").toLowerCase()
   const isCashSale = customerType === "cash"
@@ -185,9 +190,11 @@ export default function SalePage() {
   totalQuantity > 0
     ? currentBalanceAfter
     : previousBalance,
-    driver_name: driverName.trim(),
-    driver_phone: driverPhone.trim(),
+    driver_name: selectedDriver?.name || "",
+    driver_phone: selectedDriver?.phone || "",
+    driver_rate_per_1000: Number(selectedDriver?.driver_rate_per_1000) || 0,
     tractor_type: tractorType,
+    tractor_trip_expense: Number(tractorTripExpense) || 0,
     notes: notes.trim(),
     line_items: validLineItems,
   }
@@ -196,7 +203,7 @@ export default function SalePage() {
     setLoading(true)
 
     try {
-      const [customersRes, salesRes, stockRes] = await Promise.all([
+      const [customersRes, salesRes, stockRes, driversRes] = await Promise.all([
         supabase
           .from("customers")
           .select("id, name, phone, customer_type, opening_balance, current_balance, status")
@@ -213,15 +220,24 @@ export default function SalePage() {
           .from("stock_movements")
           .select("*")
           .order("created_at", { ascending: false }),
+
+        supabase
+          .from("workers")
+          .select("id, name, phone, worker_type, status, driver_rate_per_1000")
+          .eq("status", "active")
+          .eq("worker_type", "driver")
+          .order("name", { ascending: true }),
       ])
 
       if (customersRes.error) throw customersRes.error
       if (salesRes.error) throw salesRes.error
       if (stockRes.error) throw stockRes.error
+      if (driversRes.error) throw driversRes.error
 
       setCustomers(customersRes.data || [])
       setSales(salesRes.data || [])
       setStockMovements(stockRes.data || [])
+      setDrivers(driversRes.data || [])
     } catch (error) {
       alert(error.message || "Failed to load sale page")
     } finally {
@@ -232,8 +248,8 @@ export default function SalePage() {
   function resetForm(keepCustomer = true) {
     setSaleDate(getTodayDateInput())
     setPaidAmount("")
-    setDriverName("")
-    setDriverPhone("")
+    setDriverId("")
+    setTractorTripExpense("")
     setTractorType("russi")
     setNotes("")
     setLineItems([makeRow("awal")])
@@ -297,9 +313,11 @@ export default function SalePage() {
       total_amount: (row.quantity / 1000) * row.rate,
       paid_amount: isCashSale ? grandTotal : effectivePaidAmount,
       balance_after: isCashSale ? previousBalance : currentBalanceAfter,
-      driver_name: driverName.trim(),
-      driver_phone: driverPhone.trim(),
+      driver_id: selectedDriver?.id || null,
+      driver_name: selectedDriver?.name || null,
+      driver_phone: selectedDriver?.phone || null,
       tractor_type: tractorType,
+      tractor_trip_expense: Number(tractorTripExpense) || 0,
       notes: notes.trim(),
       sale_type: customerType,
       sale_date: saleDate,
@@ -316,6 +334,55 @@ export default function SalePage() {
       if (saleError) {
         alert(saleError.message)
         return
+      }
+
+      // One driver work entry for the entire sale group, regardless of line count.
+      if (selectedDriver) {
+        const saleDay = new Date(`${saleDate}T00:00:00`)
+        const daysSinceFriday = (saleDay.getDay() - 5 + 7) % 7
+        saleDay.setDate(saleDay.getDate() - daysSinceFriday)
+        const weekStart = `${saleDay.getFullYear()}-${String(saleDay.getMonth() + 1).padStart(2, "0")}-${String(saleDay.getDate()).padStart(2, "0")}`
+        const driverRate = Number(selectedDriver.driver_rate_per_1000) || 0
+        const driverEarning = (totalQuantity / 1000) * driverRate
+        const distinctBrickTypes = [...new Set(rows.map((row) => row.brickType))]
+
+        const { error: driverWorkError } = await supabase
+          .from("work_entries")
+          .insert({
+            sale_group_id: saleGroupId,
+            worker_id: selectedDriver.id,
+            worker_name: selectedDriver.name,
+            worker_type: "driver",
+            date: saleDate,
+            week_start: weekStart,
+            brick_type: distinctBrickTypes.length === 1 ? distinctBrickTypes[0] : "sale delivery",
+            bricks: totalQuantity,
+            rate_per_1000: driverRate,
+            total_amount: driverEarning,
+          })
+
+        if (driverWorkError) {
+          alert("Sale saved, but driver earnings could not be recorded: " + driverWorkError.message)
+        }
+      }
+
+      // Tractor trip expense is separate from driver earnings.
+      const tripExpenseAmount = Number(tractorTripExpense) || 0
+      if (tripExpenseAmount > 0) {
+        const { error: expenseError } = await supabase
+          .from("expenses")
+          .insert({
+            sale_group_id: saleGroupId,
+            expense_type: "tractor trip",
+            amount: tripExpenseAmount,
+            note: `Tractor trip for ${selectedCustomer.name} (${titleCase(tractorType)})${selectedDriver ? ` - Driver: ${selectedDriver.name}` : ""}${notes.trim() ? ` - ${notes.trim()}` : ""}`,
+            payment_method: null,
+            expense_date: saleDate,
+          })
+
+        if (expenseError) {
+          alert("Sale saved, but tractor trip expense could not be recorded: " + expenseError.message)
+        }
       }
 
       const stockRows = rows.map((row, index) => ({
@@ -365,9 +432,12 @@ export default function SalePage() {
         total_amount: grandTotal,
         paid_amount: effectivePaidAmount,
         balance_after: currentBalanceAfter,
-        driver_name: driverName.trim(),
-        driver_phone: driverPhone.trim(),
+        driver_id: selectedDriver?.id || null,
+        driver_name: selectedDriver?.name || "",
+        driver_phone: selectedDriver?.phone || "",
+        driver_rate_per_1000: Number(selectedDriver?.driver_rate_per_1000) || 0,
         tractor_type: tractorType,
+        tractor_trip_expense: Number(tractorTripExpense) || 0,
         notes: notes.trim(),
         line_items: rows,
       })
@@ -650,52 +720,60 @@ function handlePrint() {
                       </div>
                     </div>
                   )}
-                  <div className="grid-cols-1 md:grid-cols-3 gap-4 pt-4">
-                  <div>
-                    <label className="block text-xs uppercase tracking-[0.2em] text-gray-400 mb-2">
-                      Driver Name
-                    </label>
-                
-                    <input
-                      type="text"
-                      value={driverName}
-                      onChange={(e) => setDriverName(e.target.value)}
-                      placeholder="Driver name"
-                      className="w-full rounded-xl bg-[#081a2f] border border-white/10 px-4 py-3 outline-none focus:border-orange-500"
-                    />
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4">
+                    <div>
+                      <label className="block text-xs uppercase tracking-[0.2em] text-gray-400 mb-2">
+                        Registered Driver
+                      </label>
+                      <select
+                        value={driverId}
+                        onChange={(e) => setDriverId(e.target.value)}
+                        className="w-full rounded-xl bg-[#081a2f] border border-white/10 px-4 py-3 outline-none focus:border-orange-500"
+                      >
+                        <option value="">No driver selected</option>
+                        {drivers.map((driver) => (
+                          <option key={driver.id} value={driver.id}>
+                            {driver.name}
+                          </option>
+                        ))}
+                      </select>
+                      {selectedDriver && (
+                        <p className="mt-2 text-xs text-gray-400">
+                          Phone: {selectedDriver.phone || "-"} · Rate: Rs {formatMoney(selectedDriver.driver_rate_per_1000)} / 1,000 bricks
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <label className="block text-xs uppercase tracking-[0.2em] text-gray-400 mb-2">
+                        Tractor
+                      </label>
+                      <select
+                        value={tractorType}
+                        onChange={(e) => setTractorType(e.target.value)}
+                        className="w-full rounded-xl bg-[#081a2f] border border-white/10 px-4 py-3 outline-none focus:border-orange-500"
+                      >
+                        {TRACTOR_TYPES.map((tractor) => (
+                          <option key={tractor} value={tractor}>
+                            {titleCase(tractor)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs uppercase tracking-[0.2em] text-gray-400 mb-2">
+                        Tractor Trip Expense (Rs)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={tractorTripExpense}
+                        onChange={(e) => setTractorTripExpense(e.target.value)}
+                        placeholder="Enter trip expense"
+                        className="w-full rounded-xl bg-[#081a2f] border border-white/10 px-4 py-3 outline-none focus:border-orange-500"
+                      />
+                    </div>
                   </div>
-                <div>
-                <label className="block text-xs uppercase tracking-[0.2em] text-gray-400 mb-2">
-                  Driver Phone
-                </label>
-              
-                <input
-                  type="text"
-                  value={driverPhone}
-                  onChange={(e) => setDriverPhone(e.target.value)}
-                  placeholder="0300-1234567"
-                  className="w-full rounded-xl bg-[#081a2f] border border-white/10 px-4 py-3 outline-none focus:border-orange-500"
-                />
-              </div>
-                  <div>
-                    <label className="block text-xs uppercase tracking-[0.2em] text-gray-400 mb-2">
-                      Tractor
-                    </label>
-                
-                    <select
-                      value={tractorType}
-                      onChange={(e) => setTractorType(e.target.value)}
-                      className="w-full rounded-xl bg-[#081a2f] border border-white/10 px-4 py-3 outline-none focus:border-orange-500"
-                    >
-                      {TRACTOR_TYPES.map((tractor) => (
-                        <option key={tractor} value={tractor}>
-                          {titleCase(tractor)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-                
                 <div className="pt-4">
                   <label className="block text-xs uppercase tracking-[0.2em] text-gray-400 mb-2">
                     Notes
@@ -805,17 +883,13 @@ function handlePrint() {
                       </div>
                     </div>
 
-                    <div className="value">
-                    <div>{receiptData.driver_name || "-"}</div>
-                  
-                    <div className="text-gray-300 text-sm mt-1">
-                      {receiptData.driver_phone || "-"}
+                    <div className="rounded-2xl bg-white/5 border border-white/10 p-4">
+                      <p className="text-gray-400">Driver</p>
+                      <p className="mt-1 font-semibold text-white">{receiptData.driver_name || "-"}</p>
+                      <p className="text-gray-300 text-sm mt-1">{receiptData.driver_phone || "-"}</p>
+                      <p className="text-gray-300 text-sm mt-1">{titleCase(receiptData.tractor_type)}</p>
+                      <p className="text-gray-300 text-sm mt-1">Tractor trip expense: Rs {formatMoney(receiptData.tractor_trip_expense)}</p>
                     </div>
-                  
-                    <div className="mt-1">
-                      {titleCase(receiptData.tractor_type)}
-                    </div>
-                  </div>
 
                     <div className="rounded-2xl bg-white/5 border border-white/10 p-4">
                       <p className="text-gray-400">Notes</p>
