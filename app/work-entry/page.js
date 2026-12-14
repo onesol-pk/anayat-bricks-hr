@@ -1,4 +1,3 @@
-
 "use client"
 
 import Link from "next/link"
@@ -566,11 +565,24 @@ export default function WorkEntryPage() {
           </section>
 
           {editingEntry && role === "admin" && (
-            <section className="rounded-3xl border border-sky-400/30 bg-[#0f223a] p-6 md:p-7 shadow-2xl">
+            <div
+              className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+              onMouseDown={(event) => {
+                if (event.target === event.currentTarget && !editSaving) {
+                  setEditingEntry(null)
+                }
+              }}
+            >
+              <section
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="edit-work-entry-title"
+                className="relative max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-3xl border border-sky-400/30 bg-[#0f223a] p-6 shadow-2xl md:p-8"
+              >
               <div className="flex items-start justify-between gap-4 mb-5">
                 <div>
                   <p className="text-xs uppercase tracking-[0.25em] text-sky-300">Admin correction</p>
-                  <h2 className="mt-2 text-2xl font-bold">Edit Work Entry</h2>
+                  <h2 id="edit-work-entry-title" className="mt-2 text-2xl font-bold">Edit Work Entry</h2>
                   <p className="mt-1 text-sm text-gray-400">Original production rate is preserved when the worker stays the same.</p>
                 </div>
                 <button
@@ -656,7 +668,8 @@ export default function WorkEntryPage() {
                   <p className="text-xs text-gray-400">The database records before/after values and synchronizes Jamadar commission.</p>
                 </div>
               </form>
-            </section>
+              </section>
+            </div>
           )}
         </div>
       </div>
