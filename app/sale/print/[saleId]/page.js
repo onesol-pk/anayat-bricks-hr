@@ -222,10 +222,20 @@ export default function SalePrintPage() {
           </div>
 
           <div>
+            <p className="text-gray-500">Driver Phone</p>
+            <p className="font-semibold">{firstSale.driver_phone || "-"}</p>
+          </div>
+
+          <div>
             <p className="text-gray-500">Tractor</p>
             <p className="font-semibold">
               {titleCase(firstSale.tractor_type) || "-"}
             </p>
+          </div>
+
+          <div>
+            <p className="text-gray-500">Tractor Trip Expense</p>
+            <p className="font-semibold">Rs {formatMoney(firstSale.tractor_trip_expense)}</p>
           </div>
         </div>
 
@@ -334,10 +344,20 @@ export default function SalePrintPage() {
           </div>
 
           <div>
+            <p className="text-gray-500">Driver Phone</p>
+            <p className="font-semibold">{firstSale.driver_phone || "-"}</p>
+          </div>
+
+          <div>
             <p className="text-gray-500">Tractor</p>
             <p className="font-semibold">
               {titleCase(firstSale.tractor_type) || "-"}
             </p>
+          </div>
+
+          <div>
+            <p className="text-gray-500">Tractor Trip Expense</p>
+            <p className="font-semibold">Rs {formatMoney(firstSale.tractor_trip_expense)}</p>
           </div>
         </div>
 
