@@ -1,3 +1,4 @@
+
 "use client"
 
 import Link from "next/link"
@@ -55,6 +56,16 @@ export default function WorkEntryPage() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [recentEntries, setRecentEntries] = useState([])
+  const [role, setRole] = useState("")
+  const [editingEntry, setEditingEntry] = useState(null)
+  const [editForm, setEditForm] = useState({
+    worker_id: "",
+    date: "",
+    brick_type: "",
+    bricks: "",
+    reason: "",
+  })
+  const [editSaving, setEditSaving] = useState(false)
 
   useEffect(() => {
     fetchWorkersAndEntries()
@@ -90,6 +101,23 @@ export default function WorkEntryPage() {
     setLoading(true)
 
     try {
+      const { data: authData, error: authError } = await supabase.auth.getUser()
+      if (authError) throw authError
+      if (!authData?.user) {
+        window.location.href = "/login"
+        return
+      }
+
+      const { data: profile, error: profileError } = await supabase
+        .from("profiles")
+        .select("role")
+        .eq("id", authData.user.id)
+        .single()
+      if (profileError) throw profileError
+
+      const currentRole = String(profile?.role || "").trim().toLowerCase()
+      setRole(currentRole)
+
       const [workersRes, entriesRes] = await Promise.all([
         supabase
           .from("workers")
@@ -130,6 +158,55 @@ export default function WorkEntryPage() {
 
   function handleWorkerChange(value) {
     setSelectedWorkerId(value)
+  }
+
+  function openEditEntry(item) {
+    if (role !== "admin") return
+    setEditingEntry(item)
+    setEditForm({
+      worker_id: String(item.worker_id || ""),
+      date: item.date || "",
+      brick_type: item.brick_type || "",
+      bricks: String(item.bricks ?? ""),
+      reason: "",
+    })
+  }
+
+  async function saveEditedEntry(event) {
+    event.preventDefault()
+    if (role !== "admin" || !editingEntry) return
+
+    if (!editForm.reason.trim() || editForm.reason.trim().length < 5) {
+      alert("Please enter an edit reason of at least 5 characters.")
+      return
+    }
+    const quantity = Number(editForm.bricks)
+    if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+      alert("Brick quantity must be a positive whole number.")
+      return
+    }
+
+    setEditSaving(true)
+    try {
+      const { data, error } = await supabase.rpc("admin_edit_work_entry", {
+        p_work_entry_id: editingEntry.id,
+        p_worker_id: editForm.worker_id,
+        p_date: editForm.date,
+        p_brick_type: editForm.brick_type,
+        p_bricks: quantity,
+        p_edit_reason: editForm.reason.trim(),
+      })
+      if (error) throw error
+      if (data?.success !== true) throw new Error("The Work Entry correction was not confirmed.")
+
+      alert("Work Entry corrected successfully. Commission and audit history were updated.")
+      setEditingEntry(null)
+      await fetchWorkersAndEntries()
+    } catch (error) {
+      alert(error.message || "Unable to correct Work Entry.")
+    } finally {
+      setEditSaving(false)
+    }
   }
   
   const totalBricks = useMemo(() => {
@@ -430,19 +507,20 @@ export default function WorkEntryPage() {
                     <th className="py-3 pr-4">Bricks</th>
                     <th className="py-3 pr-4">Rate</th>
                     <th className="py-3 pr-4">Total</th>
+                    {role === "admin" && <th className="py-3 pr-4">Action</th>}
                   </tr>
                 </thead>
 
                 <tbody>
                   {loading ? (
                     <tr>
-                      <td className="py-6 text-gray-400" colSpan={7}>
+                      <td className="py-6 text-gray-400" colSpan={role === "admin" ? 8 : 7}>
                         Loading work entries...
                       </td>
                     </tr>
                   ) : recentEntries.length === 0 ? (
                     <tr>
-                      <td className="py-6 text-gray-400" colSpan={7}>
+                      <td className="py-6 text-gray-400" colSpan={role === "admin" ? 8 : 7}>
                         No work entries recorded yet.
                       </td>
                     </tr>
@@ -468,6 +546,17 @@ export default function WorkEntryPage() {
                         <td className="py-3 pr-4 text-orange-300 font-semibold">
                           Rs {formatMoney(item.total_amount)}
                         </td>
+                        {role === "admin" && (
+                          <td className="py-3 pr-4">
+                            <button
+                              type="button"
+                              onClick={() => openEditEntry(item)}
+                              className="rounded-lg border border-sky-400/30 bg-sky-500/10 px-3 py-2 text-sm font-semibold text-sky-200 hover:bg-sky-500/20"
+                            >
+                              Edit
+                            </button>
+                          </td>
+                        )}
                       </tr>
                     ))
                   )}
@@ -475,6 +564,100 @@ export default function WorkEntryPage() {
               </table>
             </div>
           </section>
+
+          {editingEntry && role === "admin" && (
+            <section className="rounded-3xl border border-sky-400/30 bg-[#0f223a] p-6 md:p-7 shadow-2xl">
+              <div className="flex items-start justify-between gap-4 mb-5">
+                <div>
+                  <p className="text-xs uppercase tracking-[0.25em] text-sky-300">Admin correction</p>
+                  <h2 className="mt-2 text-2xl font-bold">Edit Work Entry</h2>
+                  <p className="mt-1 text-sm text-gray-400">Original production rate is preserved when the worker stays the same.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingEntry(null)}
+                  className="rounded-lg border border-white/10 px-3 py-2 text-sm text-gray-300 hover:bg-white/5"
+                >
+                  Cancel
+                </button>
+              </div>
+
+              <form onSubmit={saveEditedEntry} className="space-y-4">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <div>
+                    <label className="mb-2 block text-xs uppercase tracking-[0.2em] text-gray-400">Worker</label>
+                    <select
+                      value={editForm.worker_id}
+                      onChange={(e) => setEditForm((prev) => ({ ...prev, worker_id: e.target.value }))}
+                      className="w-full rounded-xl border border-white/10 bg-[#081a2f] px-4 py-3"
+                      required
+                    >
+                      <option value="">Select Worker</option>
+                      {workers.map((worker) => (
+                        <option key={worker.id} value={worker.id}>
+                          {titleCase(worker.worker_type)} - {worker.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-2 block text-xs uppercase tracking-[0.2em] text-gray-400">Work date</label>
+                    <input
+                      type="date"
+                      value={editForm.date}
+                      onChange={(e) => setEditForm((prev) => ({ ...prev, date: e.target.value }))}
+                      className="w-full rounded-xl border border-white/10 bg-[#081a2f] px-4 py-3"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-2 block text-xs uppercase tracking-[0.2em] text-gray-400">Brick type</label>
+                    <input
+                      type="text"
+                      value={editForm.brick_type}
+                      onChange={(e) => setEditForm((prev) => ({ ...prev, brick_type: e.target.value }))}
+                      className="w-full rounded-xl border border-white/10 bg-[#081a2f] px-4 py-3"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-2 block text-xs uppercase tracking-[0.2em] text-gray-400">Brick quantity</label>
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={editForm.bricks}
+                      onChange={(e) => setEditForm((prev) => ({ ...prev, bricks: e.target.value }))}
+                      className="w-full rounded-xl border border-white/10 bg-[#081a2f] px-4 py-3"
+                      required
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-2 block text-xs uppercase tracking-[0.2em] text-gray-400">Correction reason (required)</label>
+                  <textarea
+                    value={editForm.reason}
+                    onChange={(e) => setEditForm((prev) => ({ ...prev, reason: e.target.value }))}
+                    minLength={5}
+                    rows={3}
+                    placeholder="Example: Incorrect brick quantity entered."
+                    className="w-full rounded-xl border border-white/10 bg-[#081a2f] px-4 py-3"
+                    required
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="submit"
+                    disabled={editSaving}
+                    className="rounded-xl bg-sky-500 px-6 py-3 font-semibold text-white hover:opacity-90 disabled:opacity-60"
+                  >
+                    {editSaving ? "Saving correction..." : "Save Correction"}
+                  </button>
+                  <p className="text-xs text-gray-400">The database records before/after values and synchronizes Jamadar commission.</p>
+                </div>
+              </form>
+            </section>
+          )}
         </div>
       </div>
     </div>
