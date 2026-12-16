@@ -9,50 +9,43 @@ const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
 )
+
 const LABOUR_SECTIONS = [
   {
     key: "patheer",
     title: "Patheer",
     subtitle: "New bricks laid",
-    accent: "from-orange-500/25 via-orange-500/10 to-transparent",
-    border: "border-orange-500/20",
-    chip: "bg-orange-500/15 text-orange-200",
     brickTypes: ["gutka", "tile", "special"],
+    accent: "text-orange-300",
   },
   {
     key: "bharai",
     title: "Bharai",
     subtitle: "Bricks added to kiln",
-    accent: "from-emerald-500/25 via-emerald-500/10 to-transparent",
-    border: "border-emerald-500/20",
-    chip: "bg-emerald-500/15 text-emerald-200",
     brickTypes: ["gutka", "tile", "special"],
+    accent: "text-emerald-300",
   },
   {
     key: "nakasi",
     title: "Nakasi",
-    subtitle: "Sorted stock",
-    accent: "from-sky-500/25 via-sky-500/10 to-transparent",
-    border: "border-sky-500/20",
-    chip: "bg-sky-500/15 text-sky-200",
+    subtitle: "Sorted bricks out of kiln",
     brickTypes: ["awal", "dome", "tirak", "tile", "special", "kachi kali"],
+    accent: "text-sky-300",
   },
   {
     key: "loading",
     title: "Loading",
     subtitle: "Dispatched bricks",
-    accent: "from-violet-500/25 via-violet-500/10 to-transparent",
-    border: "border-violet-500/20",
-    chip: "bg-violet-500/15 text-violet-200",
     brickTypes: ["awal", "dome", "tirak", "tile", "special", "kachi kali"],
+    accent: "text-violet-300",
   },
 ]
 
+const KACHA_TYPES = ["gutka", "special", "tile"]
+const FINISHED_TYPES = ["awal", "dome", "tirak", "tile", "special", "kachi kali"]
+
 const MENU_GROUPS = [
-  {
-    title: "Overview",
-    items: [{ href: "/admin", label: "Dashboard" }],
-  },
+  { title: "Overview", items: [{ href: "/admin", label: "Dashboard" }] },
   {
     title: "Operations",
     items: [
@@ -89,9 +82,9 @@ function getTodayDateInput() {
 }
 
 function formatNumber(value) {
-  return new Intl.NumberFormat("en-PK", {
-    maximumFractionDigits: 0,
-  }).format(Math.round(Number(value) || 0))
+  return new Intl.NumberFormat("en-PK", { maximumFractionDigits: 0 }).format(
+    Math.round(Number(value) || 0)
+  )
 }
 
 function titleCase(value) {
@@ -101,35 +94,84 @@ function titleCase(value) {
     .replace(/\b\w/g, (c) => c.toUpperCase())
 }
 
-function buildEmptyReport() {
+function emptyReport() {
   return Object.fromEntries(
     LABOUR_SECTIONS.map((section) => [
       section.key,
       Object.fromEntries(
-        section.brickTypes.map((brickType) => [
-          brickType,
-          { bricks: 0, amount: 0, entries: 0 },
-        ])
+        section.brickTypes.map((type) => [type, { bricks: 0, amount: 0, entries: 0 }])
       ),
     ])
   )
+}
+
+function sumBy(items, getter) {
+  return items.reduce((sum, item) => sum + (Number(getter(item)) || 0), 0)
+}
+
+async function fetchAllPages(buildQuery) {
+  const pageSize = 1000
+  let offset = 0
+  let allRows = []
+
+  while (true) {
+    const { data, error } = await buildQuery().range(offset, offset + pageSize - 1)
+    if (error) throw error
+    const rows = data || []
+    allRows = allRows.concat(rows)
+    if (rows.length < pageSize) break
+    offset += pageSize
+  }
+
+  return allRows
+}
+
+function getSalesSummary(sales) {
+  const groups = new Map()
+
+  sales.forEach((sale) => {
+    const key = sale.sale_group_id || `sale-row-${sale.id}`
+    const current = groups.get(key) || {
+      total: 0,
+      paidCandidates: [],
+      quantity: 0,
+    }
+    current.total += Number(sale.total_amount) || 0
+    current.quantity += Number(sale.quantity) || 0
+    current.paidCandidates.push(Number(sale.paid_amount) || 0)
+    groups.set(key, current)
+  })
+
+  const grouped = [...groups.values()]
+  const totalAmount = sumBy(grouped, (group) => group.total)
+  const amountReceived = sumBy(grouped, (group) =>
+    group.paidCandidates.length ? Math.max(...group.paidCandidates) : 0
+  )
+  const quantitySold = sumBy(grouped, (group) => group.quantity)
+
+  return {
+    totalAmount,
+    amountReceived,
+    quantitySold,
+    outstanding: totalAmount - amountReceived,
+  }
 }
 
 export default function AdminDashboard() {
   const router = useRouter()
   const pathname = usePathname()
   const closeTimerRef = useRef(null)
-
   const todayDate = useMemo(() => getTodayDateInput(), [])
+
   const [drawerMounted, setDrawerMounted] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
-
   const [dateFrom, setDateFrom] = useState(todayDate)
   const [dateTo, setDateTo] = useState(todayDate)
-
+  const [appliedRange, setAppliedRange] = useState({ from: todayDate, to: todayDate })
   const [loading, setLoading] = useState(true)
-  const [report, setReport] = useState(buildEmptyReport())
-  const [allEntries, setAllEntries] = useState([])
+  const [workEntries, setWorkEntries] = useState([])
+  const [sales, setSales] = useState([])
+  const [expenses, setExpenses] = useState([])
   const [workersCount, setWorkersCount] = useState(0)
 
   function openDrawer() {
@@ -143,13 +185,11 @@ export default function AdminDashboard() {
 
   function closeDrawer() {
     setDrawerOpen(false)
-    closeTimerRef.current = setTimeout(() => {
-      setDrawerMounted(false)
-    }, 260)
+    closeTimerRef.current = setTimeout(() => setDrawerMounted(false), 260)
   }
 
   useEffect(() => {
-    fetchDashboard()
+    fetchDashboard(todayDate, todayDate)
     return () => {
       if (closeTimerRef.current) clearTimeout(closeTimerRef.current)
     }
@@ -159,65 +199,44 @@ export default function AdminDashboard() {
   async function fetchDashboard(fromDate = dateFrom, toDate = dateTo) {
     const rangeFrom = fromDate <= toDate ? fromDate : toDate
     const rangeTo = fromDate <= toDate ? toDate : fromDate
-
     setLoading(true)
 
     try {
-      const [workEntriesRes, workersRes] = await Promise.all([
-        supabase
-          .from("work_entries")
-          .select(`
-            id,
-            worker_id,
-            date,
-            created_at,
-            worker_type,
-            brick_type,
-            bricks,
-            rate_per_1000,
-            total_amount
-          `)
-          .gte("date", rangeFrom)
-          .lte("date", rangeTo)
-          .order("date", { ascending: false })
-          .order("created_at", { ascending: false }),
-
+      // Pull work and sales history through the selected end date so stock is a
+      // historical closing balance, while the UI summaries use the chosen range.
+      const [allWorkEntries, allSales, periodExpenses, workersRes] = await Promise.all([
+        fetchAllPages(() =>
+          supabase
+            .from("work_entries")
+            .select("id, worker_id, date, created_at, worker_type, brick_type, bricks, rate_per_1000, total_amount")
+            .lte("date", rangeTo)
+            .order("date", { ascending: true })
+        ),
+        fetchAllPages(() =>
+          supabase
+            .from("sales")
+            .select("id, sale_group_id, brick_type, quantity, total_amount, paid_amount, sale_date")
+            .lte("sale_date", rangeTo)
+            .order("sale_date", { ascending: true })
+        ),
+        fetchAllPages(() =>
+          supabase
+            .from("expenses")
+            .select("id, expense_type, amount, expense_date")
+            .gte("expense_date", rangeFrom)
+            .lte("expense_date", rangeTo)
+            .order("expense_date", { ascending: false })
+        ),
         supabase.from("workers").select("id"),
       ])
 
-      if (workEntriesRes.error) throw workEntriesRes.error
       if (workersRes.error) throw workersRes.error
 
-      const nextReport = buildEmptyReport()
-      const nextEntries = []
-
-      ;(workEntriesRes.data || []).forEach((entry) => {
-        const workerType = String(entry.worker_type || "").toLowerCase()
-        const brickType = String(entry.brick_type || "").toLowerCase()
-        const bricks = Number(entry.bricks) || 0
-        const amount = Number(entry.total_amount) || 0
-
-        if (nextReport[workerType] && nextReport[workerType][brickType]) {
-          nextReport[workerType][brickType].bricks += bricks
-          nextReport[workerType][brickType].amount += amount
-          nextReport[workerType][brickType].entries += 1
-        }
-
-        nextEntries.push({
-          id: entry.id,
-          date: entry.date,
-          created_at: entry.created_at,
-          workerType,
-          brickType,
-          bricks,
-          ratePer1000: Number(entry.rate_per_1000) || 0,
-          amount,
-        })
-      })
-
-      setReport(nextReport)
-      setAllEntries(nextEntries)
+      setWorkEntries(allWorkEntries)
+      setSales(allSales)
+      setExpenses(periodExpenses)
       setWorkersCount(workersRes.data?.length || 0)
+      setAppliedRange({ from: rangeFrom, to: rangeTo })
     } catch (error) {
       alert(error.message || "Failed to load dashboard")
     } finally {
@@ -227,18 +246,16 @@ export default function AdminDashboard() {
 
   async function handleLogout() {
     const { error } = await supabase.auth.signOut()
-
     if (error) {
       alert(error.message)
       return
     }
-
     router.push("/login")
     router.refresh()
   }
 
-  function handleSubmit(e) {
-    e.preventDefault()
+  function handleSubmit(event) {
+    event.preventDefault()
     fetchDashboard(dateFrom, dateTo)
   }
 
@@ -249,80 +266,132 @@ export default function AdminDashboard() {
     fetchDashboard(today, today)
   }
 
-  const totals = useMemo(() => {
-    const totalBricks = allEntries.reduce((sum, item) => sum + item.bricks, 0)
-    const totalEarnings = allEntries.reduce((sum, item) => sum + item.amount, 0)
-    const totalEntries = allEntries.length
+  const dashboardData = useMemo(() => {
+    const { from, to } = appliedRange
+    const periodWork = workEntries.filter((entry) => entry.date >= from && entry.date <= to)
+    const periodSales = sales.filter((sale) => sale.sale_date >= from && sale.sale_date <= to)
 
-    const stockByType = {}
-    const stockTypes = [
-      "awal",
-      "dome",
-      "tirak",
-      "tile",
-      "special",
-      "kachi kali",
-    ]
-
-    stockTypes.forEach((type) => {
-      const nakasiQty = report.nakasi?.[type]?.bricks || 0
-      const loadingQty = report.loading?.[type]?.bricks || 0
-      stockByType[type] = loadingQty - nakasiQty
+    const report = emptyReport()
+    periodWork.forEach((entry) => {
+      const workerType = String(entry.worker_type || "").toLowerCase()
+      const brickType = String(entry.brick_type || "").toLowerCase()
+      if (!report[workerType]?.[brickType]) return
+      report[workerType][brickType].bricks += Number(entry.bricks) || 0
+      report[workerType][brickType].amount += Number(entry.total_amount) || 0
+      report[workerType][brickType].entries += 1
     })
 
-    const totalStock = Object.values(stockByType).reduce((sum, val) => sum + val, 0)
+    const stockWork = workEntries.reduce(
+      (acc, entry) => {
+        const workerType = String(entry.worker_type || "").toLowerCase()
+        const brickType = String(entry.brick_type || "").toLowerCase()
+        const qty = Number(entry.bricks) || 0
+        if (workerType === "patheer" && KACHA_TYPES.includes(brickType)) {
+          acc.patheer[brickType] += qty
+        }
+        if (workerType === "bharai" && KACHA_TYPES.includes(brickType)) {
+          acc.bharaiByType[brickType] += qty
+          acc.bharaiTotal += qty
+        }
+        if (workerType === "nakasi" && FINISHED_TYPES.includes(brickType)) {
+          acc.nakasiByType[brickType] += qty
+          acc.nakasiTotal += qty
+        }
+        return acc
+      },
+      {
+        patheer: Object.fromEntries(KACHA_TYPES.map((type) => [type, 0])),
+        bharaiByType: Object.fromEntries(KACHA_TYPES.map((type) => [type, 0])),
+        bharaiTotal: 0,
+        nakasiByType: Object.fromEntries(FINISHED_TYPES.map((type) => [type, 0])),
+        nakasiTotal: 0,
+      }
+    )
+
+    const stockSales = sales.reduce(
+      (acc, sale) => {
+        const brickType = String(sale.brick_type || "").toLowerCase()
+        if (FINISHED_TYPES.includes(brickType)) {
+          acc[brickType] += Number(sale.quantity) || 0
+        }
+        return acc
+      },
+      Object.fromEntries(FINISHED_TYPES.map((type) => [type, 0]))
+    )
+
+    const kachaByType = Object.fromEntries(
+      KACHA_TYPES.map((type) => [type, stockWork.patheer[type] - stockWork.bharaiByType[type]])
+    )
+    const bhattaTotal = stockWork.bharaiTotal - stockWork.nakasiTotal
+    const finishedByType = Object.fromEntries(
+      FINISHED_TYPES.map((type) => [type, stockWork.nakasiByType[type] - stockSales[type]])
+    )
+
+    const stock = {
+      kachaByType,
+      kachaTotal: sumBy(Object.values(kachaByType), (value) => value),
+      bhattaTotal,
+      finishedByType,
+      finishedTotal: sumBy(Object.values(finishedByType), (value) => value),
+    }
+
+    const salesSummary = getSalesSummary(periodSales)
+    const totalExpenses = sumBy(expenses, (expense) => expense.amount)
+    const expenseBreakdownMap = expenses.reduce((acc, expense) => {
+      const key = titleCase(expense.expense_type || "Uncategorised")
+      acc[key] = (acc[key] || 0) + (Number(expense.amount) || 0)
+      return acc
+    }, {})
+    const expenseBreakdown = Object.entries(expenseBreakdownMap).sort((a, b) => b[1] - a[1])
+    const patheerProduction = sumBy(Object.values(report.patheer), (item) => item.bricks)
+    const totalExpenseTransactions = expenses.length
 
     return {
-      totalBricks,
-      totalEarnings,
-      totalEntries,
-      totalStock,
-      stockByType,
+      report,
+      stock,
+      salesSummary,
+      totalExpenses,
+      expenseBreakdown,
+      totalExpenseTransactions,
+      patheerProduction,
+      totalSales: salesSummary.totalAmount,
+      netCashMovement: salesSummary.amountReceived - totalExpenses,
     }
-  }, [allEntries, report])
+  }, [workEntries, sales, expenses, appliedRange])
 
   function DrawerMenu() {
     return (
       <div className="flex h-full flex-col">
-        <div className="px-5 py-5 border-b border-white/10">
+        <div className="border-b border-white/10 px-5 py-5">
           <Link href="/admin" onClick={closeDrawer} className="block">
             <div className="flex items-center gap-3">
-              <div className="h-11 w-11 rounded-2xl bg-orange-500/15 border border-orange-500/20 flex items-center justify-center">
-                <span className="text-orange-300 text-xl">🧱</span>
+              <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-orange-500/20 bg-orange-500/15">
+                <span className="text-xl text-orange-300">🧱</span>
               </div>
               <div>
-                <p className="text-sm uppercase tracking-[0.25em] text-gray-400">
-                  Anayat Sons Bricks
-                </p>
+                <p className="text-sm uppercase tracking-[0.25em] text-gray-400">Anayat Sons Bricks</p>
                 <h2 className="text-lg font-bold text-white">Dashboard</h2>
               </div>
             </div>
           </Link>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-4 py-5 space-y-6">
+        <div className="flex-1 space-y-6 overflow-y-auto px-4 py-5">
           {MENU_GROUPS.map((group) => (
             <div key={group.title}>
-              <p className="px-2 text-xs uppercase tracking-[0.25em] text-gray-500 mb-3">
-                {group.title}
-              </p>
-
+              <p className="mb-3 px-2 text-xs uppercase tracking-[0.25em] text-gray-500">{group.title}</p>
               <div className="space-y-1">
                 {group.items.map((item) => {
-                  const isActive =
-                    item.href === "/admin"
-                      ? pathname === "/admin"
-                      : pathname?.startsWith(item.href)
-
+                  const isActive = item.href === "/admin" ? pathname === "/admin" : pathname?.startsWith(item.href)
                   return (
                     <Link
                       key={item.href}
                       href={item.href}
                       onClick={closeDrawer}
-                      className={`flex items-center justify-between gap-3 rounded-2xl px-4 py-3 transition border ${
+                      className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 transition ${
                         isActive
-                          ? "bg-orange-500/15 border-orange-500/25 text-orange-200"
-                          : "bg-white/5 border-white/10 text-gray-200 hover:bg-white/10"
+                          ? "border-orange-500/25 bg-orange-500/15 text-orange-200"
+                          : "border-white/10 bg-white/5 text-gray-200 hover:bg-white/10"
                       }`}
                     >
                       <span className="font-medium">{item.label}</span>
@@ -336,10 +405,7 @@ export default function AdminDashboard() {
         </div>
 
         <div className="border-t border-white/10 p-4">
-          <button
-            onClick={handleLogout}
-            className="flex w-full items-center justify-center gap-2 rounded-2xl bg-rose-500/15 border border-rose-500/20 px-4 py-3 font-semibold text-rose-200 hover:bg-rose-500/20 transition"
-          >
+          <button onClick={handleLogout} className="w-full rounded-2xl border border-rose-500/20 bg-rose-500/15 px-4 py-3 font-semibold text-rose-200 transition hover:bg-rose-500/20">
             Logout
           </button>
         </div>
@@ -347,397 +413,263 @@ export default function AdminDashboard() {
     )
   }
 
+  const cardClass = "rounded-2xl border border-white/10 bg-[#0f223a] p-4 shadow-lg"
+  const innerClass = "rounded-xl border border-white/10 bg-white/[0.04] p-3"
+
   return (
     <div className="min-h-screen bg-[#061226] text-white lg:flex">
-      <aside className="hidden lg:flex lg:fixed lg:left-0 lg:top-0 lg:h-screen lg:w-64 bg-[#081a2f] border-r border-white/10 z-40">
-<DrawerMenu />
-</aside>
-<div className="flex-1 lg:ml-64">
-<div className="sticky top-0 z-40 border-b border-white/10 bg-[#061226]/95 backdrop-blur-xl">
-        <div className="flex items-center justify-between px-4 py-4 md:px-6">
-          <button
-            onClick={openDrawer}
-            className="lg:hidden rounded-xl bg-white/5 border border-white/10 px-4 py-3 text-xl leading-none hover:bg-white/10 transition"
-            aria-label="Open menu"
-          >
-            ☰
-          </button>
+      <aside className="fixed left-0 top-0 z-40 hidden h-screen w-64 border-r border-white/10 bg-[#081a2f] lg:flex">
+        <DrawerMenu />
+      </aside>
 
-          <div className="text-center">
-            <p className="text-orange-400 uppercase tracking-[0.35em] text-xs mb-3">
-                Anayat Sons Bricks
-              </p>
-            <h1 className="text-lg font-bold">248 R.B, Dalowal,<br />
-            Samundri Road, Faisalabad</h1>
+      <div className="flex-1 lg:ml-64">
+        <header className="sticky top-0 z-40 border-b border-white/10 bg-[#061226]/95 backdrop-blur-xl">
+          <div className="flex items-center justify-between px-4 py-3 md:px-6">
+            <button onClick={openDrawer} className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xl leading-none transition hover:bg-white/10 lg:hidden" aria-label="Open menu">☰</button>
+            <div className="flex-1 text-center">
+              <p className="mb-1 text-[10px] uppercase tracking-[0.3em] text-orange-400">Anayat Sons Bricks</p>
+              <h1 className="text-sm font-bold sm:text-base">248 R.B, Dalowal, Samundri Road, Faisalabad</h1>
+            </div>
+            <button onClick={handleLogout} className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm transition hover:bg-white/10">Logout</button>
           </div>
+        </header>
 
-          <button
-            onClick={handleLogout}
-            className="rounded-xl bg-white/5 border border-white/10 px-4 py-3 hover:bg-white/10 transition"
-            title="Logout"
-          >
-            Logout
-          </button>
-        </div>
-      </div>
+        {drawerMounted && (
+          <div className="fixed inset-0 z-50 lg:hidden">
+            <button aria-label="Close sidebar overlay" className={`absolute inset-0 bg-black/60 transition-opacity duration-300 ${drawerOpen ? "opacity-100" : "opacity-0"}`} onClick={closeDrawer} />
+            <aside className={`absolute left-0 top-0 h-full w-[88%] max-w-sm border-r border-white/10 bg-[#081a2f] shadow-2xl transition-transform duration-300 ease-out ${drawerOpen ? "translate-x-0" : "-translate-x-full"}`}>
+              <div className="flex items-center justify-between border-b border-white/10 p-4">
+                <div>
+                  <p className="text-xs uppercase tracking-[0.25em] text-gray-400">Kiln Ops</p>
+                  <h2 className="text-lg font-bold">Menu</h2>
+                </div>
+                <button onClick={closeDrawer} className="rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-xl leading-none transition hover:bg-white/10" aria-label="Close menu">✕</button>
+              </div>
+              <DrawerMenu />
+            </aside>
+          </div>
+        )}
 
-      {drawerMounted && (
-        <div className="fixed inset-0 z-50">
-          <button
-            aria-label="Close sidebar overlay"
-            className={`absolute inset-0 bg-black/60 transition-opacity duration-300 ${
-              drawerOpen ? "opacity-100" : "opacity-0"
-            }`}
-            onClick={closeDrawer}
-          />
-
-          <aside
-            className={`absolute left-0 top-0 h-full w-[88%] max-w-sm bg-[#081a2f] border-r border-white/10 shadow-2xl transform transition-transform duration-300 ease-out ${
-              drawerOpen ? "translate-x-0" : "-translate-x-full"
-            }`}
-          >
-            <div className="flex items-center justify-between p-4 border-b border-white/10">
+        <main className="px-3 py-4 md:px-6 md:py-5">
+          <div className="mx-auto max-w-[1600px] space-y-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
               <div>
-                <p className="text-xs uppercase tracking-[0.25em] text-gray-400">
-                  Kiln Ops
-                </p>
-                <h2 className="text-lg font-bold">Menu</h2>
+                <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">Dashboard</h2>
+                <p className="mt-1 text-sm text-gray-400">Production, stock, sales and expense overview.</p>
               </div>
-              <button
-                onClick={closeDrawer}
-                className="rounded-xl bg-white/5 border border-white/10 px-4 py-3 text-xl leading-none hover:bg-white/10 transition"
-                aria-label="Close menu"
-              >
-                ✕
-              </button>
+              <p className="text-xs text-gray-500">Workers tracked: {formatNumber(workersCount)}</p>
             </div>
 
-            <DrawerMenu />
-          </aside>
-        </div>
-      )}
-
-      <main className="px-4 py-6 md:px-8 md:py-8">
-        <div className="mx-auto max-w-7xl space-y-8">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-            <div>
-              <h1 className="text-4xl md:text-5xl font-bold text-white">
-                Dashboard
-              </h1>
-              <p className="text-gray-400 mt-3 max-w-2xl">
-                Production, stock, and settlement overview for the selected date range.
-              </p>
-            </div>
-
-            <div className="hidden lg:block" />
-          </div>
-
-          <section className="relative overflow-hidden rounded-3xl border border-orange-500/20 bg-[#0f223a] shadow-2xl">
-            <div className="absolute inset-x-0 top-0 h-24 bg-gradient-to-r from-orange-500/25 via-orange-500/10 to-transparent" />
-            <div className="relative p-6 md:p-7">
-              <div className="flex flex-col gap-2 md:flex-row md:items-end md:justify-between mb-6">
-                <div>
-                  <p className="inline-flex rounded-full px-3 py-1 text-xs font-semibold bg-orange-500/15 text-orange-200">
-                    Dashboard Filter
-                  </p>
-                  <h2 className="text-2xl md:text-3xl font-bold mt-3">
-                    Select a Date or Range
-                  </h2>
-                  <p className="text-gray-400 mt-1">
-                    Use the same date in both fields for a single-day view.
-                  </p>
-                </div>
-
-                <div className="text-right">
-                  <p className="text-xs uppercase tracking-[0.25em] text-gray-500">
-                    Selected range
-                  </p>
-                  <p className="text-sm text-gray-200 mt-1">
-                    {dateFrom} → {dateTo}
-                  </p>
-                  <p className="text-xs text-gray-500 mt-1">
-                    Workers tracked: {formatNumber(workersCount)}
-                  </p>
-                </div>
-              </div>
-
-              <form
-                onSubmit={handleSubmit}
-                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
-              >
-                <div>
-                  <label className="block text-xs uppercase tracking-[0.2em] text-gray-400 mb-2">
-                    From
+            <section className="rounded-2xl border border-white/10 bg-[#0f223a] p-4 shadow-lg">
+              <form onSubmit={handleSubmit} className="flex flex-col gap-3 lg:flex-row lg:items-end">
+                <div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="text-xs text-gray-400">
+                    FROM
+                    <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="mt-1 w-full rounded-xl border border-white/10 bg-[#081a2f] px-3 py-2.5 text-sm text-white outline-none focus:border-orange-500" />
                   </label>
-                  <input
-                    type="date"
-                    value={dateFrom}
-                    onChange={(e) => setDateFrom(e.target.value)}
-                    className="w-full rounded-xl bg-[#081a2f] border border-white/10 px-4 py-3 outline-none focus:border-orange-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs uppercase tracking-[0.2em] text-gray-400 mb-2">
-                    To
+                  <label className="text-xs text-gray-400">
+                    TO
+                    <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="mt-1 w-full rounded-xl border border-white/10 bg-[#081a2f] px-3 py-2.5 text-sm text-white outline-none focus:border-orange-500" />
                   </label>
-                  <input
-                    type="date"
-                    value={dateTo}
-                    onChange={(e) => setDateTo(e.target.value)}
-                    className="w-full rounded-xl bg-[#081a2f] border border-white/10 px-4 py-3 outline-none focus:border-orange-500"
-                  />
                 </div>
-
-                <div className="sm:col-span-2 lg:col-span-2 flex flex-wrap gap-3 items-end">
-                  <button
-                    type="submit"
-                    className="rounded-xl bg-orange-500 px-5 py-3 font-semibold text-white hover:opacity-90 transition"
-                  >
-                    Apply Filter
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleToday}
-                    className="rounded-xl bg-white/5 px-5 py-3 font-semibold text-gray-200 hover:bg-white/10 transition border border-white/10"
-                  >
-                    Today
-                  </button>
+                <div className="flex gap-2">
+                  <button type="submit" disabled={loading} className="rounded-xl bg-orange-500 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-orange-400 disabled:opacity-60">{loading ? "Loading…" : "Apply Filter"}</button>
+                  <button type="button" onClick={handleToday} disabled={loading} className="rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-semibold text-gray-200 transition hover:bg-white/10 disabled:opacity-60">Today</button>
+                </div>
+                <div className="text-xs text-gray-500 lg:ml-auto lg:text-right">
+                  <p>Activity: {appliedRange.from} → {appliedRange.to}</p>
+                  <p>Stock position as of {appliedRange.to}</p>
                 </div>
               </form>
-            </div>
-          </section>
+            </section>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
-            <div className="rounded-3xl border border-orange-500/20 bg-[#0f223a] p-6 shadow-2xl">
-              <p className="text-gray-400">Entries</p>
-              <p className="mt-2 text-3xl font-bold text-orange-300">
-                {formatNumber(totals.totalEntries)}
-              </p>
-            </div>
+            <section className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+              {[
+                { label: "Total Production", value: formatNumber(dashboardData.patheerProduction), suffix: "bricks laid", color: "text-orange-300" },
+                { label: "Total Sales", value: `Rs ${formatNumber(dashboardData.totalSales)}`, suffix: "sale value", color: "text-sky-300" },
+                { label: "Total Expenses", value: `Rs ${formatNumber(dashboardData.totalExpenses)}`, suffix: "recorded expenses", color: "text-rose-300" },
+                { label: "Net Cash Movement", value: `Rs ${formatNumber(dashboardData.netCashMovement)}`, suffix: "received − expenses", color: dashboardData.netCashMovement >= 0 ? "text-emerald-300" : "text-rose-300" },
+              ].map((item) => (
+                <div key={item.label} className={cardClass}>
+                  <p className="text-xs font-medium text-gray-400 sm:text-sm">{item.label}</p>
+                  <p className={`mt-2 break-words text-xl font-bold tabular-nums sm:text-2xl ${item.color}`}>{item.value}</p>
+                  <p className="mt-1 text-[11px] text-gray-500">{item.suffix}</p>
+                </div>
+              ))}
+            </section>
 
-            <div className="rounded-3xl border border-orange-500/20 bg-[#0f223a] p-6 shadow-2xl">
-              <p className="text-gray-400">Total Production</p>
-              <p className="mt-2 text-3xl font-bold text-orange-300">
-                {formatNumber(totals.totalBricks)}
-              </p>
-            </div>
-
-            <div className="rounded-3xl border border-emerald-500/20 bg-[#0f223a] p-6 shadow-2xl">
-              <p className="text-gray-400">Estimated Earnings</p>
-              <p className="mt-2 text-3xl font-bold text-emerald-300">
-                Rs {formatNumber(totals.totalEarnings)}
-              </p>
-            </div>
-
-            <div className="rounded-3xl border border-sky-500/20 bg-[#0f223a] p-6 shadow-2xl">
-              <p className="text-gray-400">Current Stock</p>
-              <p className="mt-2 text-3xl font-bold text-sky-300">
-                {formatNumber(totals.totalStock)}
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-            {LABOUR_SECTIONS.map((section) => {
-              const sectionTotals = report[section.key]
-              const sectionCount = Object.values(sectionTotals).reduce(
-                (sum, item) => sum + item.entries,
-                0
-              )
-
-              return (
-                <section
-                  key={section.key}
-                  className={`relative overflow-hidden rounded-3xl border ${section.border} bg-[#0f223a] shadow-2xl`}
-                >
-                  <div
-                    className={`absolute inset-x-0 top-0 h-24 bg-gradient-to-r ${section.accent}`}
-                  />
-                  <div className="relative p-6 md:p-7">
-                    <div className="flex flex-col gap-2 md:flex-row md:items-end md:justify-between mb-6">
-                      <div>
-                        <p
-                          className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${section.chip}`}
-                        >
-                          {titleCase(section.key)}
-                        </p>
-                        <h2 className="text-2xl md:text-3xl font-bold mt-3">
-                          {section.title}
-                        </h2>
-                        <p className="text-gray-400 mt-1">
-                          {section.subtitle}
-                        </p>
+            <section className="space-y-3">
+              <div className="flex items-end justify-between">
+                <div>
+                  <h3 className="text-lg font-bold">Labour Activity</h3>
+                  <p className="text-xs text-gray-500">Quantities and earnings during the selected period.</p>
+                </div>
+                <span className="text-xs text-gray-500">4 work groups</span>
+              </div>
+              <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+                {LABOUR_SECTIONS.map((section) => {
+                  const sectionData = dashboardData.report[section.key]
+                  const sectionTotal = sumBy(Object.values(sectionData), (item) => item.bricks)
+                  const sectionAmount = sumBy(Object.values(sectionData), (item) => item.amount)
+                  const sectionEntries = sumBy(Object.values(sectionData), (item) => item.entries)
+                  return (
+                    <section key={section.key} className={cardClass}>
+                      <div className="mb-3 flex items-start justify-between gap-3">
+                        <div>
+                          <h4 className={`text-base font-bold ${section.accent}`}>{section.title}</h4>
+                          <p className="text-xs text-gray-500">{section.subtitle}</p>
+                        </div>
+                        <div className="text-right">
+                          <p className="text-lg font-bold tabular-nums">{formatNumber(sectionTotal)}</p>
+                          <p className="text-[11px] text-gray-500">{formatNumber(sectionEntries)} entries</p>
+                        </div>
                       </div>
-
-                      <div className="text-right">
-                        <p className="text-xs uppercase tracking-[0.25em] text-gray-500">
-                          Filtered range
-                        </p>
-                        <p className="text-sm text-gray-200 mt-1">
-                          {dateFrom} → {dateTo}
-                        </p>
-                        <p className="text-xs text-gray-500 mt-1">
-                          {sectionCount} entry{sectionCount === 1 ? "" : "ies"}
-                        </p>
+                      <div className="grid grid-cols-3 gap-2">
+                        {section.brickTypes.map((type) => {
+                          const item = sectionData[type]
+                          return (
+                            <div key={type} className={innerClass}>
+                              <p className="truncate text-[10px] uppercase tracking-wide text-gray-500">{titleCase(type)}</p>
+                              <p className="mt-1 text-sm font-semibold tabular-nums sm:text-base">{formatNumber(item.bricks)}</p>
+                              <p className="mt-1 text-[10px] text-gray-500">{formatNumber(item.entries)} rec</p>
+                            </div>
+                          )
+                        })}
                       </div>
+                      <div className="mt-3 flex items-center justify-between border-t border-white/10 pt-2 text-xs">
+                        <span className="text-gray-500">Total labour amount</span>
+                        <span className="font-semibold text-gray-200">Rs {formatNumber(sectionAmount)}</span>
+                      </div>
+                    </section>
+                  )
+                })}
+              </div>
+            </section>
+
+            <section className="space-y-3">
+              <div className="flex items-end justify-between">
+                <div>
+                  <h3 className="text-lg font-bold">Stock Position</h3>
+                  <p className="text-xs text-gray-500">Closing balances calculated up to {appliedRange.to}.</p>
+                </div>
+                <span className="text-xs text-gray-500">Historical as-of balance</span>
+              </div>
+              <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
+                <section className={cardClass}>
+                  <div className="mb-3 flex items-center justify-between">
+                    <div>
+                      <h4 className="font-bold text-orange-300">Kacha Stock</h4>
+                      <p className="text-[11px] text-gray-500">Patheer − Bharai</p>
                     </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                      {section.brickTypes.map((brickType) => {
-                        const item = sectionTotals[brickType]
-
-                        return (
-                          <div
-                            key={brickType}
-                            className="rounded-2xl border border-white/10 bg-white/5 p-4 backdrop-blur-sm"
-                          >
-                            <div className="flex items-start justify-between gap-3">
-                              <div>
-                                <p className="text-sm uppercase tracking-[0.2em] text-gray-400">
-                                  {titleCase(brickType)}
-                                </p>
-                                <p className="mt-2 text-3xl font-bold text-white">
-                                  {formatNumber(item.bricks)}
-                                </p>
-                              </div>
-
-                              <span className="rounded-full bg-black/20 px-3 py-1 text-xs text-gray-200 border border-white/10">
-                                {item.entries} rec
-                              </span>
-                            </div>
-
-                            <div className="mt-4 h-2 rounded-full bg-black/20 overflow-hidden">
-                              <div
-                                className="h-full rounded-full bg-orange-500/80"
-                                style={{
-                                  width: item.bricks > 0 ? "100%" : "0%",
-                                }}
-                              />
-                            </div>
-
-                            <p className="mt-3 text-sm text-gray-400">
-                              Qty recorded for the selected period
-                            </p>
-
-                            <div className="mt-4 rounded-xl bg-black/20 border border-white/10 p-3">
-                              <p className="text-gray-400">Total Amount</p>
-                              <p className="mt-1 font-semibold text-orange-200 text-xl">
-                                Rs {formatNumber(item.amount)}
-                              </p>
-                            </div>
-                          </div>
-                        )
-                      })}
-                    </div>
+                    <p className="text-lg font-bold tabular-nums">{formatNumber(dashboardData.stock.kachaTotal)}</p>
+                  </div>
+                  <div className="space-y-2">
+                    {KACHA_TYPES.map((type) => (
+                      <div key={type} className="flex items-center justify-between border-t border-white/5 pt-2 text-sm">
+                        <span className="text-gray-400">{titleCase(type)}</span>
+                        <span className="font-semibold tabular-nums">{formatNumber(dashboardData.stock.kachaByType[type])}</span>
+                      </div>
+                    ))}
                   </div>
                 </section>
-              )
-            })}
-          </div>
 
-          <section className="bg-[#0f223a] border border-white/10 rounded-3xl p-6 md:p-7 shadow-2xl">
-            <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 mb-6">
-              <div>
-                <h2 className="text-2xl font-bold">Stock</h2>
-                <p className="text-gray-400 mt-1">
-                  Loading minus Nakasi for each stock type.
-                </p>
-              </div>
-              <div className="text-sm text-gray-400">
-                {dateFrom} → {dateTo}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-              {["awal", "dome", "tirak", "tile", "special", "kachi kali"].map(
-                (type) => {
-                  const current = totals.stockByType[type] || 0
-                  return (
-                    <div
-                      key={type}
-                      className="rounded-2xl border border-white/10 bg-white/5 p-4"
-                    >
-                      <p className="text-sm uppercase tracking-[0.2em] text-gray-400">
-                        {titleCase(type)}
-                      </p>
-                      <p className="mt-2 text-3xl font-bold text-sky-300">
-                        {formatNumber(current)}
-                      </p>
-                      <p className="mt-2 text-sm text-gray-400">
-                         Loading - Nakasi
-                      </p>
+                <section className={cardClass}>
+                  <div className="mb-3 flex items-center justify-between">
+                    <div>
+                      <h4 className="font-bold text-emerald-300">Bhatta Stock</h4>
+                      <p className="text-[11px] text-gray-500">Total Bharai − total Nakasi</p>
                     </div>
-                  )
-                }
-              )}
-            </div>
-          </section>
+                    <p className="text-lg font-bold tabular-nums">{formatNumber(dashboardData.stock.bhattaTotal)}</p>
+                  </div>
+                  <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3">
+                    <p className="text-xs text-gray-400">Remaining bricks in kiln</p>
+                    <p className="mt-1 text-2xl font-bold tabular-nums text-emerald-300">{formatNumber(dashboardData.stock.bhattaTotal)}</p>
+                    <p className="mt-1 text-[10px] text-gray-500">No category conversion is assumed.</p>
+                  </div>
+                </section>
 
-          <section className="bg-[#0f223a] border border-white/10 rounded-3xl p-6 md:p-7 shadow-2xl">
-            <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 mb-6">
-              <div>
-                <h2 className="text-2xl font-bold">Filtered Work Entries</h2>
-                <p className="text-gray-400 mt-1">
-                  Showing records for {dateFrom} to {dateTo}
-                </p>
+                <section className={cardClass}>
+                  <div className="mb-3 flex items-center justify-between">
+                    <div>
+                      <h4 className="font-bold text-sky-300">Finished Stock</h4>
+                      <p className="text-[11px] text-gray-500">Nakasi − sales</p>
+                    </div>
+                    <p className="text-lg font-bold tabular-nums">{formatNumber(dashboardData.stock.finishedTotal)}</p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {FINISHED_TYPES.map((type) => (
+                      <div key={type} className={innerClass}>
+                        <p className="truncate text-[10px] uppercase tracking-wide text-gray-500">{titleCase(type)}</p>
+                        <p className="mt-1 text-sm font-semibold tabular-nums">{formatNumber(dashboardData.stock.finishedByType[type])}</p>
+                      </div>
+                    ))}
+                  </div>
+                </section>
               </div>
-            </div>
+            </section>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left">
-                <thead>
-                  <tr className="border-b border-gray-700 text-orange-400">
-                    <th className="py-3 pr-4">Date</th>
-                    <th className="py-3 pr-4">Labour</th>
-                    <th className="py-3 pr-4">Brick Type</th>
-                    <th className="py-3 pr-4">Bricks</th>
-                    <th className="py-3 pr-4">Rate / 1000</th>
-                    <th className="py-3 pr-4">Total</th>
-                  </tr>
-                </thead>
+            <section className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+              <section className={cardClass}>
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-lg font-bold">Daily Sales</h3>
+                    <p className="text-xs text-gray-500">Selected date range</p>
+                  </div>
+                  <Link href="/sale" className="text-xs font-semibold text-orange-300 hover:text-orange-200">Open Sales →</Link>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { label: "Quantity Sold", value: formatNumber(dashboardData.salesSummary.quantitySold) },
+                    { label: "Total Sales", value: `Rs ${formatNumber(dashboardData.salesSummary.totalAmount)}` },
+                    { label: "Amount Received", value: `Rs ${formatNumber(dashboardData.salesSummary.amountReceived)}` },
+                    { label: "Outstanding Balance", value: `Rs ${formatNumber(dashboardData.salesSummary.outstanding)}` },
+                  ].map((item) => (
+                    <div key={item.label} className={innerClass}>
+                      <p className="text-[11px] text-gray-500">{item.label}</p>
+                      <p className="mt-1 break-words text-base font-bold tabular-nums">{item.value}</p>
+                    </div>
+                  ))}
+                </div>
+              </section>
 
-                <tbody>
-                  {loading ? (
-                    <tr>
-                      <td className="py-6 text-gray-400" colSpan={6}>
-                        Loading dashboard...
-                      </td>
-                    </tr>
-                  ) : allEntries.length === 0 ? (
-                    <tr>
-                      <td className="py-6 text-gray-400" colSpan={6}>
-                        No work entries found for the selected period.
-                      </td>
-                    </tr>
+              <section className={cardClass}>
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-lg font-bold">Daily Expenses</h3>
+                    <p className="text-xs text-gray-500">Selected date range</p>
+                  </div>
+                  <Link href="/expenses" className="text-xs font-semibold text-orange-300 hover:text-orange-200">Open Expenses →</Link>
+                </div>
+                <div className="mb-3 flex items-end justify-between gap-3">
+                  <div>
+                    <p className="text-[11px] text-gray-500">Total Expenses</p>
+                    <p className="text-2xl font-bold tabular-nums text-rose-300">Rs {formatNumber(dashboardData.totalExpenses)}</p>
+                  </div>
+                  <p className="text-right text-xs text-gray-500">{formatNumber(dashboardData.totalExpenseTransactions)} transactions</p>
+                </div>
+                <div className="space-y-2 border-t border-white/10 pt-3">
+                  <p className="text-xs font-semibold text-gray-300">Expense Breakdown</p>
+                  {dashboardData.expenseBreakdown.length === 0 ? (
+                    <p className="text-xs text-gray-500">No expenses in this period.</p>
                   ) : (
-                    allEntries.map((entry) => (
-                      <tr key={entry.id} className="border-b border-gray-800">
-                        <td className="py-3 pr-4">{entry.date}</td>
-                        <td className="py-3 pr-4 capitalize">
-                          {entry.workerType || "-"}
-                        </td>
-                        <td className="py-3 pr-4 capitalize">
-                          {entry.brickType || "-"}
-                        </td>
-                        <td className="py-3 pr-4">{formatNumber(entry.bricks)}</td>
-                        <td className="py-3 pr-4">
-                          Rs {formatNumber(entry.ratePer1000)}
-                        </td>
-                        <td className="py-3 pr-4 text-orange-300 font-semibold">
-                          Rs {formatNumber(entry.amount)}
-                        </td>
-                      </tr>
+                    dashboardData.expenseBreakdown.slice(0, 6).map(([type, amount]) => (
+                      <div key={type} className="flex items-center justify-between gap-3 text-sm">
+                        <span className="truncate text-gray-400">{type}</span>
+                        <span className="font-medium tabular-nums">Rs {formatNumber(amount)}</span>
+                      </div>
                     ))
                   )}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        </div>
-      </main>
-</div>
+                  {dashboardData.expenseBreakdown.length > 6 && (
+                    <p className="text-[10px] text-gray-500">Showing top 6 categories.</p>
+                  )}
+                </div>
+              </section>
+            </section>
+
+            {loading && <p className="py-2 text-center text-xs text-gray-500">Refreshing dashboard data…</p>}
+          </div>
+        </main>
+      </div>
     </div>
   )
 }
